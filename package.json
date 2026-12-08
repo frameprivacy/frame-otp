@@ -1,0 +1,98 @@
+{
+  "name": "@frame-labs/otp",
+  "version": "0.1.0",
+  "description": "One-time code verification for phone numbers: a storage-agnostic OTP core, E.164 validation, rate limiting and pluggable SMS senders (AWS End User Messaging adapter included).",
+  "license": "MIT",
+  "author": "Frame <frameprivacy@proton.me>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/frameprivacy/frame-otp.git"
+  },
+  "homepage": "https://github.com/frameprivacy/frame-otp#readme",
+  "bugs": "https://github.com/frameprivacy/frame-otp/issues",
+  "keywords": [
+    "otp",
+    "sms",
+    "verification",
+    "phone",
+    "e164",
+    "two-factor",
+    "rate-limit",
+    "aws",
+    "end-user-messaging"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./aws": {
+      "import": {
+        "types": "./dist/aws.d.ts",
+        "default": "./dist/aws.js"
+      },
+      "require": {
+        "types": "./dist/aws.d.cts",
+        "default": "./dist/aws.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "docs",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-pinpoint-sms-voice-v2": "^3.1000.0"
+  },
+  "peerDependenciesMeta": {
+    "@aws-sdk/client-pinpoint-sms-voice-v2": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@aws-sdk/client-pinpoint-sms-voice-v2": "^3.1186.0",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.16.0",
+    "prettier": "^3.10.1",
+    "tsup": "^8.5.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "minimatch": "^11.0.10",
+    "cross-spawn": "^7.1.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
