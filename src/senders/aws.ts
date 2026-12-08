@@ -77,8 +77,8 @@ function buildClient(options: AwsSmsSenderOptions): AwsSmsClient {
 }
 
 /**
- * Sends one-time codes as raw SMS through AWS End User Messaging SMS (the `SendTextMessage` API). Frame owns the code
- * and its checks; AWS only carries the text.
+ * Sends one-time codes as raw SMS through AWS End User Messaging SMS (the `SendTextMessage` API). The library owns the
+ * code and its checks; AWS only carries the text.
  *
  * Importing this needs `@aws-sdk/client-pinpoint-sms-voice-v2`, an optional peer dependency.
  */

@@ -321,4 +321,4 @@ Nothing is published to npm automatically.
 
 ## License
 
-MIT. Copyright (c) 2026 Frame Labs Inc.
+[MIT](LICENSE) © 2026 Frame Labs Inc.

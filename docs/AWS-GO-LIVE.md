@@ -30,19 +30,20 @@ throughput or want a local-looking US number, and it is the slowest path.
 
 ## 1. AWS account preparation
 
-1. Sign in to account `ACCOUNT_ID`. It has no credits, so add a payment method under Billing. SMS is pay-as-you-go.
+1. Sign in to the AWS account that will pay for SMS. The example policy below uses `ACCOUNT_ID` for that account. Add a
+   payment method under Billing. SMS is pay-as-you-go.
 2. Pick the Region. Number types differ by Region, so open **AWS End User Messaging SMS > Phone numbers > Request phone
    number** in the Region you intend to use and confirm that a toll-free number for the United States is offered. If
-   your other services stay in `ca-central-1` for data residency, check there first; if toll-free or 10DLC is not
-   offered, use `us-east-1` for SMS only. Region is a constructor argument (`region`), so the app keeps its other
-   Regions. A registration and a number belong to one Region.
+   other services stay in one Region for data residency, check there first; if toll-free or 10DLC is not offered, use
+   a Region that offers them (often `us-east-1`) for SMS only. Region is a constructor argument (`region`), so the
+   application keeps its other Regions. A registration and a number belong to one Region.
 3. New accounts start in the **SMS sandbox**: a $1.00 monthly spend limit and delivery only to up to 10 verified
    destination numbers. Use it to test, then request production access (section 5).
 
-## 2. IAM: credentials the app will use
+## 2. IAM: credentials the application will use
 
-Create a dedicated IAM user (or, better, a role the app assumes) that can do exactly one thing. Do not reuse the
-Bedrock or SES key.
+Create a dedicated IAM user (or, better, a role the application assumes) that can do exactly one thing. Do not reuse a
+credential that another service already uses.
 
 ```json
 {
@@ -62,7 +63,8 @@ Bedrock or SES key.
 }
 ```
 
-Replace `REGION`, and tighten each wildcard to the specific number, pool and configuration set ids once they exist.
+Replace `REGION` and `ACCOUNT_ID`, and tighten each wildcard to the specific number, pool and configuration set ids once
+they exist.
 Check the policy in the IAM policy simulator before shipping: AWS evaluates `SendTextMessage` against the origination
 identity and the configuration set. Create an access key for the user and store it in the deployment's secret store only.
 
@@ -79,24 +81,24 @@ identity and the configuration set. Create an access key for the user and store 
    Conditions URL, and they must match what users are told at the opt-in.
 4. Wait for carrier verification: **up to 15 business days**. The registration status shows in the console. Until it is
    approved, US carriers filter or block messages from the number.
-5. Note the number's id (`phone-...`) or ARN. That is `SMS_AWS_ORIGINATION_IDENTITY`.
+5. Note the number's id (`phone-...`) or ARN. That value is `originationIdentity`.
 
 ## 4. The 10DLC path (only if you choose it)
 
 US-only. Company registration is per AWS account and Region.
 
-| Step                                | US-based company                                      | Company based outside the US (Frame Labs Inc.) |
-| ----------------------------------- | ----------------------------------------------------- | ---------------------------------------------- |
-| 1. Register the brand               | 1 to 2 business days                                  | up to 3 weeks                                  |
-| 2. Optional external vetting        | 1 to 2 business days                                  | up to 3 weeks                                  |
-| 3. Register the campaign            | up to 4 weeks (a manual review can take 4 to 6 weeks) | same                                           |
-| 4. Request the number, associate it | up to 10 days (association about 14 days)             | same                                           |
+| Step                                | US-based company                                      | Company based outside the US |
+| ----------------------------------- | ----------------------------------------------------- | ---------------------------- |
+| 1. Register the brand               | 1 to 2 business days                                  | up to 3 weeks                |
+| 2. Optional external vetting        | 1 to 2 business days                                  | up to 3 weeks                |
+| 3. Register the campaign            | up to 4 weeks (a manual review can take 4 to 6 weeks) | same                         |
+| 4. Request the number, associate it | up to 10 days (association about 14 days)             | same                         |
 
 Fees (approximate): brand registration $4.50 one time plus a $12.50 authentication fee, optional vetting about $40
 to $41.50, campaign $10 a month ($2 a month for a low-volume campaign), number $1 a month. A company outside the
 US registers as **Private for-profit** with its **federal or provincial Corporation number** (not the CRA Business
 Number). The legal name, number and address must all match the registry exactly, or the registration is delayed or
-denied. A realistic total for Frame Labs Inc.: **6 to 10 weeks** end to end.
+denied. A realistic total for a company outside the US: **6 to 10 weeks** end to end.
 
 ## 5. Production access and spend limit
 
@@ -104,12 +106,13 @@ Open an AWS Support case: **Account and Billing > Service Quotas > AWS End User 
 General Limits, Region the one you use, Resource type **General Limits**, Quota **SMS Production Access**, new value
 `1`. Answer the questions in the description:
 
-- **Site or app that sends:** https://frameprivacy.com (Frame).
+- **Site or app that sends:** the public URL of the application.
 - **Type of message:** One Time Password.
-- **Countries:** United States and Canada.
-- **How customers opt in:** the user adds their own phone number in Settings, presses "Send code", and receives one text.
-  Attach a screenshot or mockup of that screen with the consent line (section 7).
-- **Message template:** the exact text, for example `Frame code: 123456. It expires in 10 minutes. Never share it.`
+- **Countries:** the countries you actually send to, for example the United States and Canada.
+- **How customers opt in:** how a person asks for a code, in enough detail that a reviewer can follow it. Attach a
+  screenshot of that screen with the consent line (section 7).
+- **Message template:** the exact text the application sends. The library default is
+  `<brand> code: 123456. It expires in 5 minutes. Never share it.`
 
 AWS replies within about 24 hours and may ask follow-up questions. Request this early; it runs in parallel with
 registration. In the same way raise the **monthly SMS spend limit** from the $1.00 default, to a figure you are happy
@@ -123,53 +126,55 @@ United States and Canada. The library already refuses other destinations before 
 
 Have these ready before you start, because forms time out and mistakes restart the review.
 
-| Item                                    | Notes                                                                              |
-| --------------------------------------- | ---------------------------------------------------------------------------------- |
-| Legal company name                      | Exactly as registered, for example "Frame Labs Inc."                               |
-| Doing business as                       | Frame                                                                              |
-| Country and company registration number | Canada; federal or provincial Corporation number (not the CRA Business Number)     |
-| Business type                           | Private for-profit                                                                 |
-| Registered street address               | Must match the registry                                                            |
-| Company website                         | https://frameprivacy.com                                                           |
-| Privacy Policy URL                      | https://frameprivacy.com/privacy-policy (must say Frame texts verification codes)  |
-| Terms and Conditions URL                | https://frameprivacy.com/terms                                                     |
-| Contact name, email, phone              | A real person who can answer carrier questions. Phone as `+12065550142`, no spaces |
-| Brand verification email (10DLC only)   | A named person on the company domain. Not a distribution list                      |
-| Use case                                | One-time passwords. Not marketing, not alerts                                      |
-| Estimated monthly volume                | Pick the lowest honest bucket                                                      |
-| Opt-in workflow description             | The user types their own number into Settings and asks for a code                  |
-| Opt-in screenshot (PNG, under 400 KB)   | The Settings dialog that shows the consent line                                    |
-| Sample message                          | The exact production text, with a sample code                                      |
+| Item                                    | Notes                                                                                   |
+| --------------------------------------- | --------------------------------------------------------------------------------------- |
+| Legal company name                      | Exactly as registered                                                                   |
+| Doing business as                       | The public brand, if it differs from the legal name                                     |
+| Country and company registration number | Match the registry. In Canada, the corporation number, not the CRA Business Number      |
+| Business type                           | For example, private for-profit                                                         |
+| Registered street address               | Must match the registry                                                                 |
+| Company website                         | A public site a reviewer can open                                                       |
+| Privacy Policy URL                      | A public URL. It must say the program texts verification codes                          |
+| Terms and Conditions URL                | A public URL that matches what users are told at the opt-in                             |
+| Contact name, email, phone              | A person who can answer carrier questions. E.164, no spaces, for example `+12065550100` |
+| Brand verification email (10DLC only)   | A named person on the company domain. Not a distribution list                           |
+| Use case                                | One-time passwords. Not marketing, not alerts                                           |
+| Estimated monthly volume                | Pick the lowest honest bucket                                                           |
+| Opt-in workflow description             | The person types their own number and asks for a code                                   |
+| Opt-in screenshot (PNG, under 400 KB)   | The screen that shows the consent line                                                  |
+| Sample message                          | The exact production text, with a sample code                                           |
 
 ## 7. Product follow-ups before the first real send
 
 - **Consent line.** Carriers expect the opt-in screen to name the program and say message and data rates may apply and
   how to stop. Add something like "We will text you one verification code. Message and data rates may apply. Reply STOP
-  to opt out." under the phone field in Settings. This is a visible change and needs design review first.
+  to opt out." on the screen where the person enters their number, before they ask for a code.
 - **Policy text.** The privacy policy and terms must mention verification texts, and match the registration.
 - **Sample message.** Keep the production text identical to what you registered. A different template can get the number
   filtered.
 
-## 8. Configure the application
+## 8. Configure the library
 
-| Variable                       | Value                                                                            |
-| ------------------------------ | -------------------------------------------------------------------------------- |
-| `SMS_PROVIDER`                 | `aws` (leave unset or `off` to keep texting disabled)                            |
-| `SMS_AWS_REGION`               | The Region of the number                                                         |
-| `SMS_AWS_ORIGINATION_IDENTITY` | Number id, pool id, ARN or E.164 number                                          |
-| `SMS_AWS_ACCESS_KEY_ID`        | From section 2                                                                   |
-| `SMS_AWS_SECRET_ACCESS_KEY`    | From section 2                                                                   |
-| `SMS_AWS_CONFIGURATION_SET`    | Optional                                                                         |
-| `SMS_AWS_MAX_PRICE_USD`        | Optional, for example `0.05`                                                     |
-| `SMS_AWS_DRY_RUN`              | `1` to validate everything without sending or paying                             |
-| `SMS_OTP_SECRET`               | 32 random bytes, base64. The code-hash key. Generate once, never rotate casually |
+Pass these to `createOtp` and `createAwsSmsSender`. Read them from your own environment. The variable names are yours.
+
+| Option                 | Where                | Value                                                                             |
+| ---------------------- | -------------------- | --------------------------------------------------------------------------------- |
+| `secret`               | `createOtp`          | 32 random bytes, base64. The code-hash key. Generate once, never rotate casually. |
+| `region`               | `createAwsSmsSender` | The Region of the number                                                          |
+| `originationIdentity`  | `createAwsSmsSender` | Number id, pool id, ARN or E.164 number                                           |
+| `credentials`          | `createAwsSmsSender` | Optional. Leave it out to use the default provider chain.                         |
+| `configurationSetName` | `createAwsSmsSender` | Optional                                                                          |
+| `maxPriceUsd`          | `createAwsSmsSender` | Optional, for example `"0.05"`                                                    |
+| `dryRun`               | `createAwsSmsSender` | `true` to validate everything without sending or paying                           |
+
+Leave the sender unset to keep texting disabled. The default sender delivers nothing.
 
 ## 9. Cut over safely
 
-1. Set the variables with `SMS_AWS_DRY_RUN=1`. Ask for a code in Settings. The call is validated by AWS, nothing is
-   sent, nothing is charged. A permissions or number problem appears now as a send failure.
-2. Turn dry run off while the account is still in the sandbox, add your own phone as a verified destination, and send
-   yourself a code end to end.
+1. Set `dryRun: true` and request a code. AWS validates the call, nothing is sent, and nothing is charged. A permissions
+   or number problem appears now as a send failure.
+2. Turn dry run off while the account is still in the sandbox, add a phone you control as a verified destination, and
+   send a code end to end.
 3. Once production access and the toll-free registration are approved, add a second tester number, then open it up.
 4. Watch the first days: delivery rate, spend against the cap, and the rate-limit and send-failure logs.
 
@@ -190,5 +195,5 @@ sends and resends cost money, which is why the per-number, per-address and globa
 
 ## Rollback
 
-Unset `SMS_PROVIDER` (or set it to `off`). Phone verification then reports that texting is unavailable and nothing
-sends. No data migration is involved.
+Stop constructing the AWS sender. The default sender delivers nothing, so nothing is sent. No data migration is
+involved.

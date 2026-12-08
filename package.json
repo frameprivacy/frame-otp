@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "One-time code verification for phone numbers: a storage-agnostic OTP core, E.164 validation, rate limiting and pluggable SMS senders (AWS End User Messaging adapter included).",
   "license": "MIT",
-  "author": "Frame <frameprivacy@proton.me>",
+  "author": "Frame Labs Inc. <frameprivacy@proton.me>",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/frameprivacy/frame-otp.git"
