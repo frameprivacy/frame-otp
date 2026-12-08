@@ -64,7 +64,7 @@ describe("keyedHash, salts and ids", () => {
   });
   it("makes unique salts and ids", () => {
     expect(generateSalt()).not.toBe(generateSalt());
-    expect(generateId()).toMatch(/^[0-9a-f]{32}$/);
+    expect(generateId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(generateSalt()).toMatch(/^[A-Za-z0-9_-]{22}$/);
   });
 });

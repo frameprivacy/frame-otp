@@ -7,7 +7,7 @@ shape works with any database that has a conditional update.
 
 ```sql
 CREATE TABLE otp_challenges (
-  id           text PRIMARY KEY,
+  id           uuid PRIMARY KEY,
   scope        text,
   subject_key  text NOT NULL,
   salt         text NOT NULL,

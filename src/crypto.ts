@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 
 /** A random numeric code, leading zeros kept. `rng` returns an integer in `[0, max)`; it is injectable for tests. */
 export function generateCode(length: number, rng: (maxExclusive: number) => number = randomInt): string {
@@ -8,7 +8,8 @@ export function generateCode(length: number, rng: (maxExclusive: number) => numb
 }
 
 export const generateSalt = (): string => randomBytes(16).toString("base64url");
-export const generateId = (): string => randomBytes(16).toString("hex");
+/** A random UUID (version 4), so stores with a uuid column can use it as is. */
+export const generateId = (): string => randomUUID();
 
 /** Spaces and dashes people paste around or inside a code are ignored. */
 export const normalizeCode = (raw: string): string => raw.replace(/[\s-]/g, "");
