@@ -20,14 +20,14 @@ const mac = (secret: string, ...parts: string[]): string => {
 };
 
 /**
- * Keyed hash of a code. The key is the optional server-side `secret` (keep it out of the database). The salt and the
- * ids bind the hash to one challenge, so a code copied from one row is useless in another.
+ * Keyed hash of a code. The key is the optional server-side `secret` (keep it out of the database). The salt, the
+ * challenge id and the scope bind the hash to one challenge, so a code copied from one row is useless in another.
  */
 export const hashCode = (
   secret: string,
-  challenge: { id: string; scope: string | null; subjectKey: string; salt: string },
+  challenge: { id: string; scope: string | null; salt: string },
   code: string,
-): string => mac(secret, "code", challenge.salt, challenge.id, challenge.scope ?? "", challenge.subjectKey, code);
+): string => mac(secret, "code", challenge.salt, challenge.id, challenge.scope ?? "", code);
 
 /** Keyed hash used for subjects and rate-limit keys, so stores never see phone numbers or addresses. */
 export const keyedHash = (secret: string, domain: string, value: string): string => mac(secret, domain, value);

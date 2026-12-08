@@ -9,11 +9,14 @@ export interface ChallengeRecord {
   readonly id: string;
   /** Optional namespace chosen by the caller (a user id, an identifier id). Part of what the code is bound to. */
   readonly scope: string | null;
-  /** Keyed hash of the normalized phone number. The number itself is not stored by the library. */
+  /**
+   * Keyed hash of the normalized phone number, for looking challenges up. The number itself is not stored by the library.
+   * The code hash does not depend on it, so a store that already finds challenges by `scope` alone may leave it empty.
+   */
   readonly subjectKey: string;
   /** Base64url random salt, unique per challenge. */
   readonly salt: string;
-  /** Base64url keyed hash of the code, bound to id, scope and subject. */
+  /** Base64url keyed hash of the code, bound to the challenge id, the scope and the salt. */
   readonly codeHash: string;
   readonly status: ChallengeStatus;
   readonly attempts: number;

@@ -278,11 +278,11 @@ carry a masked number and ids. Never a code, never a full number.
 
 ## Security notes
 
-- **No raw codes at rest.** Each challenge stores `HMAC-SHA256(secret, salt | id | scope | subject | code)`. A six-digit
+- **No raw codes at rest.** Each challenge stores `HMAC-SHA256(secret, salt | id | scope | code)`. A six-digit
   code has only a million values, so a leaked table is brute-forceable _unless_ an attacker also lacks `secret`. Set
   `secret` and keep it in your secret manager, not the database. Without it the short expiry and attempt limit are the
   only protection for rows that leak while still live.
-- **No phone numbers in the library's storage.** Challenges and rate-limit keys use keyed hashes of the number. Your
+- **No phone numbers in the library's storage.** Challenge lookups and rate-limit keys use keyed hashes of the number. Your
   message logs and your provider still see it, as they must.
 - **Constant-time comparison** for every secret comparison.
 - **Attempts are spent first.** The guess is counted atomically, then compared, so concurrent guessing cannot exceed

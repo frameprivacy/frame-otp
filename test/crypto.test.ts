@@ -34,7 +34,7 @@ describe("normalizeCode", () => {
 });
 
 describe("hashCode", () => {
-  const c = { id: "a", scope: "u1", subjectKey: "s", salt: "x" };
+  const c = { id: "a", scope: "u1", salt: "x" };
   it("is deterministic and keyed", () => {
     expect(hashCode("k", c, "123456")).toBe(hashCode("k", c, "123456"));
     expect(hashCode("k", c, "123456")).not.toBe(hashCode("other", c, "123456"));
@@ -44,7 +44,6 @@ describe("hashCode", () => {
     expect(hashCode("k", { ...c, id: "b" }, "123456")).not.toBe(base);
     expect(hashCode("k", { ...c, scope: "u2" }, "123456")).not.toBe(base);
     expect(hashCode("k", { ...c, scope: null }, "123456")).not.toBe(base);
-    expect(hashCode("k", { ...c, subjectKey: "t" }, "123456")).not.toBe(base);
     expect(hashCode("k", { ...c, salt: "y" }, "123456")).not.toBe(base);
     expect(hashCode("k", c, "123457")).not.toBe(base);
   });
@@ -52,8 +51,8 @@ describe("hashCode", () => {
     expect(hashCode("k", c, "123456")).not.toContain("123456");
   });
   it("does not let field boundaries blur", () => {
-    expect(hashCode("k", { id: "ab", scope: "c", subjectKey: "s", salt: "x" }, "1")).not.toBe(
-      hashCode("k", { id: "a", scope: "bc", subjectKey: "s", salt: "x" }, "1"),
+    expect(hashCode("k", { id: "ab", scope: "c", salt: "x" }, "1")).not.toBe(
+      hashCode("k", { id: "a", scope: "bc", salt: "x" }, "1"),
     );
   });
 });

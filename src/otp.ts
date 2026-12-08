@@ -274,7 +274,7 @@ export function createOtp(options: OtpOptions): Otp {
       scope: ref.scope,
       subjectKey: ref.subjectKey,
       salt,
-      codeHash: hashCode(secret, { id, scope: ref.scope, subjectKey: ref.subjectKey, salt }, code),
+      codeHash: hashCode(secret, { id, scope: ref.scope, salt }, code),
       status: "pending",
       attempts: 0,
       maxAttempts: cfg.maxAttempts,
