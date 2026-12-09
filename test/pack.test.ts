@@ -3,15 +3,15 @@ import { describe, expect, it } from "vitest";
 
 describe("npm pack", () => {
   it("includes the build and leaves out tests and secrets", () => {
-    const out = execFileSync("npm", ["pack", "--dry-run", "--json"], {
+    const cwd = new URL("..", import.meta.url).pathname;
+    const env = { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", npm_config_color: "false" };
+    execFileSync("npm", ["run", "build"], { cwd, env, stdio: "ignore" });
+    const out = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+      cwd,
+      env,
       encoding: "utf8",
-      cwd: new URL("..", import.meta.url).pathname,
-      env: { ...process.env, FORCE_COLOR: "1" },
     });
-    // The build log can contain "[" inside color codes. The pack listing is the last JSON array.
-    const clean = out.replace(/\u001b\[[0-9;]*m/g, "");
-    const start = clean.lastIndexOf("\n[");
-    const parsed = JSON.parse(start >= 0 ? clean.slice(start + 1) : clean) as { files: { path: string }[] }[];
+    const parsed = JSON.parse(out) as { files: { path: string }[] }[];
     const paths = parsed[0]?.files.map((file) => file.path) ?? [];
     for (const needed of [
       "dist/index.js",
