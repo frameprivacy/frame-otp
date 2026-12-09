@@ -6,8 +6,12 @@ describe("npm pack", () => {
     const out = execFileSync("npm", ["pack", "--dry-run", "--json"], {
       encoding: "utf8",
       cwd: new URL("..", import.meta.url).pathname,
+      env: { ...process.env, FORCE_COLOR: "1" },
     });
-    const parsed = JSON.parse(out.slice(out.indexOf("["))) as { files: { path: string }[] }[];
+    // The build log can contain "[" inside color codes. The pack listing is the last JSON array.
+    const clean = out.replace(/\u001b\[[0-9;]*m/g, "");
+    const start = clean.lastIndexOf("\n[");
+    const parsed = JSON.parse(start >= 0 ? clean.slice(start + 1) : clean) as { files: { path: string }[] }[];
     const paths = parsed[0]?.files.map((file) => file.path) ?? [];
     for (const needed of [
       "dist/index.js",
