@@ -1,11 +1,12 @@
 import {
   CANADA_AREA_CODES,
+  NON_GEOGRAPHIC_AREA_CODES,
   OTHER_NANP_AREA_CODES,
   PREMIUM_AREA_CODES,
   TOLL_FREE_AREA_CODES,
   US_TERRITORY_AREA_CODES,
 } from "./area-codes.js";
-import { InvalidPhoneError } from "./errors.js";
+import { ConfigurationError, InvalidPhoneError } from "./errors.js";
 
 /** Where a +1 number belongs. `null` for numbers outside the +1 plan. */
 export type NanpRegion = "US" | "CA" | "US_TERRITORY" | "OTHER_NANP";
@@ -38,6 +39,17 @@ export interface PhoneOptions {
 const E164 = /^\+[1-9]\d{6,14}$/;
 const FORMATTING = /[\s().\-\u00a0\u2010-\u2015]/g;
 
+/** Rejects phone options that cannot work. Called from {@link parsePhone} and from `createOtp`. */
+export function assertPhoneOptions(options: PhoneOptions = {}): void {
+  const callingCode = options.defaultCallingCode ?? "1";
+  if (!/^[1-9]\d{0,2}$/.test(callingCode))
+    throw new ConfigurationError("defaultCallingCode must be one to three digits and must not start with 0");
+  for (const prefix of options.allow?.prefixes ?? []) {
+    if (!/^\+[1-9]\d{0,14}$/.test(prefix))
+      throw new ConfigurationError("an allow prefix must be + followed by a calling code, for example +44");
+  }
+}
+
 function nanpRegionOf(areaCode: string): NanpRegion {
   if (CANADA_AREA_CODES.has(areaCode)) return "CA";
   if (US_TERRITORY_AREA_CODES.has(areaCode)) return "US_TERRITORY";
@@ -54,6 +66,7 @@ function nanpRegionOf(areaCode: string): NanpRegion {
  * @throws {InvalidPhoneError}
  */
 export function parsePhone(input: string, options: PhoneOptions = {}): PhoneNumber {
+  assertPhoneOptions(options);
   const raw = input.trim();
   if (raw === "") throw new InvalidPhoneError("empty");
   if (/[^\d+\s().\-\u00a0\u2010-\u2015]/.test(raw)) throw new InvalidPhoneError("format");
@@ -62,7 +75,6 @@ export function parsePhone(input: string, options: PhoneOptions = {}): PhoneNumb
   if (s.includes("+") && (!s.startsWith("+") || s.slice(1).includes("+"))) throw new InvalidPhoneError("format");
 
   const callingCode = options.defaultCallingCode ?? "1";
-  if (!/^[1-9]\d{0,2}$/.test(callingCode)) throw new InvalidPhoneError("format");
   let e164: string;
   if (s.startsWith("+")) {
     e164 = s;
@@ -82,6 +94,7 @@ export function parsePhone(input: string, options: PhoneOptions = {}): PhoneNumb
     const area = national.slice(0, 3);
     if (PREMIUM_AREA_CODES.has(area)) throw new InvalidPhoneError("premium_rate");
     if (TOLL_FREE_AREA_CODES.has(area)) throw new InvalidPhoneError("toll_free");
+    if (NON_GEOGRAPHIC_AREA_CODES.has(area)) throw new InvalidPhoneError("invalid_number");
     const region = nanpRegionOf(area);
     if (!(options.allow?.nanp ?? ["US", "CA"]).includes(region)) throw new InvalidPhoneError("region_not_allowed");
     return { e164, nanpRegion: region };

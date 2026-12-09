@@ -69,7 +69,8 @@ export class MemoryChallengeStore implements ChallengeStore {
 
 /** Fixed-window {@link RateLimiter} in process memory. The default limiter; inject a shared one for several instances. */
 export class MemoryRateLimiter implements RateLimiter {
-  private readonly windows = new Map<string, { start: number; count: number }>();
+  /** `windowMs` is the rule this key was last counted with, so a sweep does not borrow another key's window. */
+  private readonly windows = new Map<string, { start: number; count: number; windowMs: number }>();
 
   constructor(private readonly clock: () => number = Date.now) {}
 
@@ -77,9 +78,11 @@ export class MemoryRateLimiter implements RateLimiter {
     const now = this.clock();
     let w = this.windows.get(key);
     if (!w || now - w.start >= rule.windowMs) {
-      w = { start: now, count: 0 };
+      w = { start: now, count: 0, windowMs: rule.windowMs };
       this.windows.set(key, w);
-      if (this.windows.size > 50_000) this.sweep(now, rule.windowMs);
+      if (this.windows.size > 50_000) this.sweep(now);
+    } else {
+      w.windowMs = rule.windowMs;
     }
     if (w.count >= rule.limit)
       return Promise.resolve({ allowed: false, retryAfterMs: Math.max(1, w.start + rule.windowMs - now) });
@@ -87,8 +90,8 @@ export class MemoryRateLimiter implements RateLimiter {
     return Promise.resolve({ allowed: true, retryAfterMs: 0 });
   }
 
-  private sweep(now: number, windowMs: number): void {
-    for (const [k, w] of this.windows) if (now - w.start >= windowMs) this.windows.delete(k);
+  private sweep(now: number): void {
+    for (const [k, w] of this.windows) if (now - w.start >= w.windowMs) this.windows.delete(k);
   }
 }
 

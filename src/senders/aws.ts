@@ -62,6 +62,8 @@ function describe(cause: unknown): { retryable: boolean; code: string | undefine
   const retryable =
     (name !== undefined && RETRYABLE.has(name)) ||
     e.$retryable !== undefined ||
+    status === 408 ||
+    status === 429 ||
     (status !== undefined && status >= 500);
   return { retryable, code: name };
 }
@@ -84,6 +86,14 @@ function buildClient(options: AwsSmsSenderOptions): AwsSmsClient {
  */
 export function createAwsSmsSender(options: AwsSmsSenderOptions): Sender {
   if (!options.originationIdentity.trim()) throw new ConfigurationError("originationIdentity is required");
+  const maxPrice = options.maxPriceUsd?.trim();
+  if (maxPrice && !/^\d+(?:\.\d+)?$/.test(maxPrice))
+    throw new ConfigurationError("maxPriceUsd must be a decimal number of US dollars");
+  if (
+    options.timeToLiveSeconds !== undefined &&
+    (!Number.isInteger(options.timeToLiveSeconds) || options.timeToLiveSeconds < 1)
+  )
+    throw new ConfigurationError("timeToLiveSeconds must be a positive integer");
   const client = options.client ?? buildClient(options);
 
   return {
@@ -95,7 +105,7 @@ export function createAwsSmsSender(options: AwsSmsSenderOptions): Sender {
         MessageBody: message.body,
         MessageType: options.messageType ?? "TRANSACTIONAL",
         ...(options.configurationSetName ? { ConfigurationSetName: options.configurationSetName } : {}),
-        ...(options.maxPriceUsd ? { MaxPrice: options.maxPriceUsd } : {}),
+        ...(maxPrice ? { MaxPrice: maxPrice } : {}),
         ...(options.timeToLiveSeconds ? { TimeToLive: options.timeToLiveSeconds } : {}),
         ...(options.dryRun ? { DryRun: true } : {}),
       };

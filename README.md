@@ -21,13 +21,31 @@ Messaging SMS sender and in-memory test doubles are included.
 
 ## Install
 
+`@frame-labs/otp` is published to the private registry at `https://registry.frameprivacy.com`, not to the public npm
+registry. Point the `@frame-labs` scope at that registry in the project `.npmrc`, and supply a token from the
+environment:
+
+```
+@frame-labs:registry=https://registry.frameprivacy.com
+//registry.frameprivacy.com/:_authToken=${NPM_TOKEN}
+```
+
 ```sh
 npm install @frame-labs/otp
-# only if you use the AWS adapter:
+```
+
+The AWS adapter is a separate entry point. Install its peer dependency only if you use it:
+
+```sh
 npm install @aws-sdk/client-pinpoint-sms-voice-v2
 ```
 
 Requires Node.js 22 or newer. Ships ESM and CommonJS builds with types.
+
+```ts
+import { createOtp, parsePhone, type Sender } from "@frame-labs/otp";
+import { createAwsSmsSender } from "@frame-labs/otp/aws";
+```
 
 ## Quick start
 
@@ -37,7 +55,7 @@ import { createAwsSmsSender } from "@frame-labs/otp/aws";
 
 const otp = createOtp({
   store: new MemoryChallengeStore(), // use your own store in production, see docs/STORES.md
-  secret: process.env.OTP_SECRET, // keep it out of your database
+  secret: process.env.OTP_SECRET, // 32+ characters in production; keep it out of the database
   brand: "Frame",
   sender: createAwsSmsSender({
     region: "us-east-1",
@@ -101,19 +119,19 @@ new code. Use `verifyCode` when you do not need that two-step shape.
 
 ### `createOtp(options): Otp`
 
-| Option        | Type                                      | Default                                                            | Notes                                                                      |
-| ------------- | ----------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `store`       | `ChallengeStore`                          | required                                                           | Where challenges live. See [docs/STORES.md](docs/STORES.md).               |
-| `sender`      | `Sender`                                  | no-op sender                                                       | Delivers nothing, reports `delivered: false`.                              |
-| `rateLimiter` | `RateLimiter`                             | in-memory                                                          | Per process only. Inject a shared one for several instances.               |
-| `secret`      | `string`                                  | `""`                                                               | Mixed into every hash. Keep it outside the database. Strongly recommended. |
-| `config`      | `OtpConfig`                               | see below                                                          |                                                                            |
-| `phone`       | `PhoneOptions`                            | US and Canada                                                      | Parsing and allowed destinations.                                          |
-| `brand`       | `string`                                  | `"Verification"`                                                   | Used by the default message.                                               |
-| `message`     | `({ code, ttlMinutes, brand }) => string` | `"<brand> code: 123456. It expires in 5 minutes. Never share it."` | Build localized text here.                                                 |
-| `onEvent`     | `(event: OtpEvent) => void`               | none                                                               | Audit hook. Masked number and ids only. A throwing hook is ignored.        |
-| `clock`       | `() => number`                            | `Date.now`                                                         | Milliseconds. For tests.                                                   |
-| `random`      | `(maxExclusive: number) => number`        | `crypto.randomInt`                                                 | For tests.                                                                 |
+| Option        | Type                                      | Default                                                            | Notes                                                                                                                       |
+| ------------- | ----------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `store`       | `ChallengeStore`                          | required                                                           | Where challenges live. See [docs/STORES.md](docs/STORES.md).                                                                |
+| `sender`      | `Sender`                                  | no-op sender                                                       | Delivers nothing, reports `delivered: false`.                                                                               |
+| `rateLimiter` | `RateLimiter`                             | in-memory                                                          | Per process only. Inject a shared one for several instances.                                                                |
+| `secret`      | `string`                                  | `""`                                                               | Mixed into every hash. Keep it outside the database. Required, and at least 32 characters, when `NODE_ENV` is `production`. |
+| `config`      | `OtpConfig`                               | see below                                                          |                                                                                                                             |
+| `phone`       | `PhoneOptions`                            | US and Canada                                                      | Parsing and allowed destinations.                                                                                           |
+| `brand`       | `string`                                  | `"Verification"`                                                   | Used by the default message.                                                                                                |
+| `message`     | `({ code, ttlMinutes, brand }) => string` | `"<brand> code: 123456. It expires in 5 minutes. Never share it."` | Build localized text here.                                                                                                  |
+| `onEvent`     | `(event: OtpEvent) => void`               | none                                                               | Audit hook. Masked number and ids only. A throwing hook is ignored.                                                         |
+| `clock`       | `() => number`                            | `Date.now`                                                         | Milliseconds. For tests.                                                                                                    |
+| `random`      | `(maxExclusive: number) => number`        | `crypto.randomInt`                                                 | For tests.                                                                                                                  |
 
 Throws `ConfigurationError` at construction for settings that cannot work.
 
@@ -180,9 +198,9 @@ maskPhone("+16045550123"); // "+1604•••••23"
 ```
 
 `parsePhone` accepts spaces, dots, dashes, parentheses and a leading `00`. It rejects letters, extensions, malformed +1
-numbers (invalid area code or exchange), premium-rate (900, 976) and toll-free numbers, and anything outside the allowed
-destinations. By default only +1 numbers in the US and Canada are allowed. This also blocks the Caribbean +1 area codes
-and US territories where SMS-pumping fraud concentrates. Widen it on purpose:
+numbers (invalid area code or exchange), premium-rate (900, 976), toll-free, and other non-geographic numbers, and
+anything outside the allowed destinations. By default only +1 numbers in the US and Canada are allowed. This also blocks
+the Caribbean +1 area codes and US territories where SMS-pumping fraud concentrates. Widen it on purpose:
 
 ```ts
 createOtp({ ..., phone: { allow: { nanp: ["US", "CA", "US_TERRITORY"], prefixes: ["+44"] }, defaultCallingCode: "1" } });
@@ -280,8 +298,8 @@ carry a masked number and ids. Never a code, never a full number.
 
 - **No raw codes at rest.** Each challenge stores `HMAC-SHA256(secret, salt | id | scope | code)`. A six-digit
   code has only a million values, so a leaked table is brute-forceable _unless_ an attacker also lacks `secret`. Set
-  `secret` and keep it in your secret manager, not the database. Without it the short expiry and attempt limit are the
-  only protection for rows that leak while still live.
+  `secret` (at least 32 characters; required when `NODE_ENV` is `production`) and keep it in your secret manager, not
+  the database. Without it the short expiry and attempt limit are the only protection for rows that leak while still live.
 - **No phone numbers in the library's storage.** Challenge lookups and rate-limit keys use keyed hashes of the number. Your
   message logs and your provider still see it, as they must.
 - **Constant-time comparison** for every secret comparison.
@@ -292,6 +310,10 @@ carry a masked number and ids. Never a code, never a full number.
   `ip`, and put your provider's spend cap and country allow-list in front as a second layer.
 - **Nothing sensitive in logs.** Error messages and events contain no code, no full number and no credential. The dev log
   sender is the one deliberate exception and refuses to run in production.
+- **NUL is rejected.** `scope` and `ip` cannot contain a NUL character, so they cannot shift a boundary inside a keyed hash.
+- **A stored subject key is checked.** When the store returns a non-empty `subjectKey`, it has to be the number being
+  checked, and a mismatch does not spend an attempt. An empty `subjectKey` means the store looks challenges up by `scope`
+  alone, and the code is not bound to the phone number. Bind the number in your store when you can.
 - **What it does not do.** It does not detect SIM swaps or VoIP numbers, does not prove that the person typing owns the
   number beyond receiving a code, and does not store or send anything you did not wire up. Treat SMS as a convenience
   factor, not as strong authentication.
@@ -317,8 +339,10 @@ npm run lint && npm run typecheck && npm run build && npm run coverage
 ```
 
 CI runs the same on Node 22 and 24. Pushing a `v*` tag builds the package and attaches the tarball to a GitHub release.
-Nothing is published to npm automatically.
+That workflow does not publish to a registry. Publish to the private registry when you mean to.
 
 ## License
 
-[MIT](LICENSE) © 2026 Frame Labs Inc.
+[MIT](LICENSE)
+
+Copyright (c) 2026 Frame Labs Inc.

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CodeExpiredError,
   ConfigurationError,
@@ -13,10 +13,28 @@ import {
   ResendCooldownError,
   SendFailedError,
   TooManyAttemptsError,
+  type ChallengeRecord,
+  type ChallengeStore,
   type OtpConfig,
   type Sender,
 } from "../src/index.js";
 import { PHONE, PHONE_TYPED, setup, wrongCode } from "./helpers.js";
+
+function viewStore(inner: MemoryChallengeStore, view: (record: ChallengeRecord) => ChallengeRecord): ChallengeStore {
+  return {
+    getLatest: async (subject) => {
+      const record = await inner.getLatest(subject);
+      return record ? view(record) : null;
+    },
+    getById: async (id) => {
+      const record = await inner.getById(id);
+      return record ? view(record) : null;
+    },
+    replacePending: (subject, record) => inner.replacePending(subject, record),
+    incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
+    transition: (id, from, to, now) => inner.transition(id, from, to, now),
+  };
+}
 
 describe("startVerification", () => {
   it("sends a six digit code to the normalized number", async () => {
@@ -184,6 +202,13 @@ describe("checkCode", () => {
     expect(await otp.checkCode({ to: PHONE, code: "123456" })).toEqual({ status: "no_challenge" });
   });
 
+  it("accepts a unicode dash in the typed code", async () => {
+    const { otp, code } = setup();
+    await otp.startVerification({ to: PHONE });
+    const c = code();
+    expect((await otp.checkCode({ to: PHONE, code: `${c.slice(0, 3)}\u2013${c.slice(3)}` })).status).toBe("approved");
+  });
+
   it("keeps scopes apart", async () => {
     const { otp, code } = setup();
     await otp.startVerification({ to: PHONE, scope: "alice" });
@@ -203,6 +228,41 @@ describe("checkCode", () => {
     expect(code()).toMatch(/^\d{8}$/);
     expect((await otp.checkCode({ to: PHONE, code: "123456" })).status).toBe("malformed_code");
     expect((await otp.checkCode({ to: PHONE, code: code() })).status).toBe("approved");
+  });
+
+  it("accepts a store that leaves subjectKey empty", async () => {
+    const inner = new MemoryChallengeStore();
+    const store = viewStore(inner, (r) => ({ ...r, subjectKey: "" }));
+    const { otp, code } = setup({ store });
+    await otp.startVerification({ to: PHONE, scope: "id-1" });
+    expect((await otp.checkCode({ to: PHONE, code: code(), scope: "id-1" })).status).toBe("approved");
+  });
+
+  it("does not count an attempt when the stored scope does not match", async () => {
+    const inner = new MemoryChallengeStore();
+    const store = viewStore(inner, (r) => ({ ...r, scope: "other" }));
+    const { otp, code } = setup({ store });
+    await otp.startVerification({ to: PHONE, scope: "id-1" });
+    expect((await otp.checkCode({ to: PHONE, code: code(), scope: "id-1" })).status).toBe("no_challenge");
+    expect(inner.all()[0]?.attempts).toBe(0);
+  });
+
+  it("does not count an attempt when the stored subject key is a different number", async () => {
+    const inner = new MemoryChallengeStore();
+    const store = viewStore(inner, (r) => ({ ...r, subjectKey: "someone-else" }));
+    const { otp, code } = setup({ store });
+    await otp.startVerification({ to: PHONE, scope: "id-1" });
+    expect((await otp.checkCode({ to: PHONE, code: code(), scope: "id-1" })).status).toBe("no_challenge");
+    expect(inner.all()[0]?.attempts).toBe(0);
+  });
+
+  it("rejects a scope or address that contains NUL", async () => {
+    const { otp, sender } = setup();
+    await expect(otp.startVerification({ to: PHONE, scope: "a\0b" })).rejects.toBeInstanceOf(ConfigurationError);
+    await expect(otp.checkCode({ to: PHONE, code: "123456", ip: "203.0.113.5\0" })).rejects.toBeInstanceOf(
+      ConfigurationError,
+    );
+    expect(sender.sent).toHaveLength(0);
   });
 
   it("a different secret cannot see or use another deployment's challenges", async () => {
@@ -261,6 +321,49 @@ describe("markVerified", () => {
     const s = await otp.startVerification({ to: PHONE });
     await expect(otp.markVerified({ challengeId: s.challengeId })).rejects.toBeInstanceOf(NoActiveChallengeError);
     await expect(otp.markVerified({ challengeId: "unknown" })).rejects.toBeInstanceOf(NoActiveChallengeError);
+  });
+
+  it("reports no active challenge when verification won the race with expiry", async () => {
+    const inner = new MemoryChallengeStore();
+    const store: ChallengeStore = {
+      getLatest: (s) => inner.getLatest(s),
+      getById: (id) => inner.getById(id),
+      replacePending: (s, r) => inner.replacePending(s, r),
+      incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
+      transition: async (id, from, to, now) => {
+        if (from === "approved" && to === "expired") {
+          await inner.transition(id, "approved", "verified", now);
+          return false;
+        }
+        return inner.transition(id, from, to, now);
+      },
+    };
+    const { otp, code, advance } = setup({ store });
+    await otp.startVerification({ to: PHONE });
+    const r = await otp.checkCode({ to: PHONE, code: code() });
+    if (r.status !== "approved") throw new Error("expected approved");
+    advance(5 * 60_000 + 1);
+    await expect(otp.markVerified({ challengeId: r.challengeId })).rejects.toBeInstanceOf(NoActiveChallengeError);
+    expect(inner.all()[0]?.status).toBe("verified");
+  });
+
+  it("still reports expiry when the approval window passed and the row was not verified", async () => {
+    const inner = new MemoryChallengeStore();
+    const store: ChallengeStore = {
+      getLatest: (s) => inner.getLatest(s),
+      getById: (id) => inner.getById(id),
+      replacePending: (s, r) => inner.replacePending(s, r),
+      incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
+      transition: (id, from, to, now) =>
+        from === "approved" && to === "expired" ? Promise.resolve(false) : inner.transition(id, from, to, now),
+    };
+    const { otp, code, advance } = setup({ store });
+    await otp.startVerification({ to: PHONE });
+    const r = await otp.checkCode({ to: PHONE, code: code() });
+    if (r.status !== "approved") throw new Error("expected approved");
+    advance(5 * 60_000 + 1);
+    await expect(otp.markVerified({ challengeId: r.challengeId })).rejects.toBeInstanceOf(CodeExpiredError);
+    expect(inner.all()[0]?.status).toBe("approved");
   });
 
   it("gives up when the approval window passes", async () => {
@@ -430,6 +533,25 @@ describe("sender failures", () => {
     await expect(otp.startVerification({ to: PHONE })).rejects.toBeInstanceOf(SendFailedError);
   });
 
+  it("still reports the send failure when the store cannot record it", async () => {
+    const inner = new MemoryChallengeStore();
+    const store: ChallengeStore = {
+      getLatest: (s) => inner.getLatest(s),
+      getById: (id) => inner.getById(id),
+      replacePending: (s, r) => inner.replacePending(s, r),
+      incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
+      transition: () => Promise.reject(new Error("db down")),
+    };
+    const { otp } = setup({
+      store,
+      sender: failing(new SendFailedError({ provider: "boom", retryable: true })),
+    });
+    const err = await otp.startVerification({ to: PHONE }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SendFailedError);
+    expect((err as Error).message).not.toContain("db down");
+    expect(inner.all()[0]?.status).toBe("pending");
+  });
+
   it("wraps unexpected sender errors as non-retryable and keeps the cause", async () => {
     const cause = new Error("socket hang up");
     const { otp } = setup({ sender: failing(cause) });
@@ -486,6 +608,10 @@ describe("events and hooks", () => {
 });
 
 describe("configuration", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   const bad = (config: OtpConfig) => () => createOtp({ store: new MemoryChallengeStore(), config });
   it.each([
     ["short code", { codeLength: 3 }],
@@ -502,6 +628,12 @@ describe("configuration", () => {
     ["zero window", { limits: { verifyPerIp: { limit: 1, windowMs: 0 } } }],
   ])("rejects %s", (_name, config) => {
     expect(bad(config)).toThrow(ConfigurationError);
+  });
+
+  it("refuses a short secret in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => createOtp({ store: new MemoryChallengeStore(), secret: "short" })).toThrow(ConfigurationError);
+    expect(() => createOtp({ store: new MemoryChallengeStore(), secret: "x".repeat(32) })).not.toThrow();
   });
 
   it("accepts the defaults and explicit nulls", () => {
