@@ -1,6 +1,6 @@
 {
   "name": "@frame-labs/otp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "One-time code verification for phone numbers: a storage-agnostic OTP core, E.164 validation, rate limiting and pluggable SMS senders (AWS End User Messaging adapter included).",
   "license": "MIT",
   "author": "Frame Labs Inc. <frameprivacy@proton.me>",
@@ -90,9 +90,11 @@
   },
   "overrides": {
     "minimatch": "^11.0.10",
-    "cross-spawn": "^7.1.2"
+    "cross-spawn": "^7.1.2",
+    "esbuild": "^0.28.2"
   },
   "publishConfig": {
-    "access": "public"
+    "registry": "https://registry.frameprivacy.com",
+    "access": "restricted"
   }
 }

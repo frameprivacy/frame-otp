@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ConfigurationError } from "../src/errors.js";
 import {
   constantTimeEqual,
   generateCode,
@@ -23,6 +24,10 @@ describe("generateCode", () => {
     let n = 0;
     expect(generateCode(5, () => n++ % 10)).toBe("01234");
   });
+  it("refuses a source that does not return one digit", () => {
+    expect(() => generateCode(4, () => 10)).toThrow(ConfigurationError);
+    expect(() => generateCode(4, () => 1.5)).toThrow(ConfigurationError);
+  });
 });
 
 describe("normalizeCode", () => {
@@ -30,6 +35,8 @@ describe("normalizeCode", () => {
     expect(normalizeCode(" 123 456 ")).toBe("123456");
     expect(normalizeCode("123-456")).toBe("123456");
     expect(normalizeCode("12\t34\n56")).toBe("123456");
+    expect(normalizeCode("123\u2013456")).toBe("123456");
+    expect(normalizeCode("123\u2212456")).toBe("123456");
   });
 });
 
@@ -66,6 +73,12 @@ describe("keyedHash, salts and ids", () => {
     expect(generateSalt()).not.toBe(generateSalt());
     expect(generateId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(generateSalt()).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  });
+  it("keeps the salt at 16 bytes and the code hash at 32 bytes", () => {
+    const salt = generateSalt();
+    const hash = hashCode("k", { id: generateId(), scope: "scope", salt }, "123456");
+    expect(Buffer.from(salt, "base64url")).toHaveLength(16);
+    expect(Buffer.from(hash, "base64url")).toHaveLength(32);
   });
 });
 

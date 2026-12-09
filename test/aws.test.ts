@@ -65,6 +65,8 @@ describe("createAwsSmsSender", () => {
     ["InternalServerException", {}, true],
     ["ServiceUnavailableException", {}, true],
     ["SomethingNew", { $metadata: { httpStatusCode: 503 } }, true],
+    ["SomethingNew", { $metadata: { httpStatusCode: 429 } }, true],
+    ["SomethingNew", { $metadata: { httpStatusCode: 408 } }, true],
     ["SomethingNew", { $retryable: { throttling: false } }, true],
     ["ValidationException", { $metadata: { httpStatusCode: 400 } }, false],
     ["AccessDeniedException", {}, false],
@@ -98,6 +100,12 @@ describe("createAwsSmsSender", () => {
     const { client } = fakeClient(() => Promise.resolve({}));
     expect(() => createAwsSmsSender({ originationIdentity: " ", client })).toThrow(ConfigurationError);
     expect(() => createAwsSmsSender({ originationIdentity: "phone-abc" })).toThrow(ConfigurationError);
+    expect(() => createAwsSmsSender({ originationIdentity: "phone-abc", client, maxPriceUsd: "$1" })).toThrow(
+      ConfigurationError,
+    );
+    expect(() => createAwsSmsSender({ originationIdentity: "phone-abc", client, timeToLiveSeconds: 0 })).toThrow(
+      ConfigurationError,
+    );
   });
 
   it("builds a real SDK client from a region without calling AWS", () => {

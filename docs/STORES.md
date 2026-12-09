@@ -115,7 +115,11 @@ export const pgStore = (pool: Pool): ChallengeStore => ({
 - `incrementAttempts` returns `null` when the record is not pending, `counted: false` when `attempts` already equals
   `maxAttempts`, and never goes above `maxAttempts`.
 - `transition` returns `true` for exactly one caller when several race to make the same change.
-- Records carry no code and no phone number. Keep `salt` and `codeHash` together with the row.
+- Records carry no code and no phone number. Keep `salt` and `codeHash` together with the row. `salt` is 16 random
+  bytes as base64url. `codeHash` is HMAC-SHA256 (32 bytes) as base64url. A store that packs both into one binary column
+  concatenates the raw bytes, salt first (48 bytes).
+- If `getLatest` returns an empty `subjectKey`, the library does not bind the code to the phone number. A non-empty
+  `subjectKey` that is not the number being checked is rejected, and no attempt is counted.
 - Delete old rows on a schedule (for example finished challenges older than a day). The library never deletes.
 - Map statuses to your own enum if you must, as long as the seven values stay distinguishable.
 

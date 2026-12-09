@@ -21,7 +21,7 @@ import {
 } from "./errors.js";
 import { MemoryRateLimiter } from "./memory.js";
 import { createNoopSender } from "./senders/dev.js";
-import { maskPhone, parsePhone, type PhoneOptions } from "./phone.js";
+import { assertPhoneOptions, maskPhone, parsePhone, type PhoneOptions } from "./phone.js";
 import type {
   ChallengeRecord,
   ChallengeStore,
@@ -202,10 +202,17 @@ export interface Otp {
   verifyCode(input: CheckInput): Promise<Verification>;
 }
 
+const rejectNul = (value: string | undefined, field: string): void => {
+  if (value?.includes("\0")) throw new ConfigurationError(`${field} must not contain a NUL character`);
+};
+
 /** Builds the verification service. Throws {@link ConfigurationError} for options that cannot work. */
 export function createOtp(options: OtpOptions): Otp {
+  assertPhoneOptions(options.phone);
   const cfg = resolve(options.config);
   const secret = options.secret ?? "";
+  if (secret.length < 32 && process.env.NODE_ENV === "production")
+    throw new ConfigurationError("secret must be at least 32 characters when NODE_ENV is production");
   const sender = options.sender ?? createNoopSender();
   const clock = options.clock ?? Date.now;
   const limiter = options.rateLimiter ?? new MemoryRateLimiter(clock);
@@ -248,6 +255,8 @@ export function createOtp(options: OtpOptions): Otp {
   });
 
   async function startVerification(input: StartInput): Promise<StartResult> {
+    rejectNul(input.scope, "scope");
+    rejectNul(input.ip, "ip");
     const { e164 } = parsePhone(input.to, options.phone);
     const maskedTo = maskPhone(e164);
     const now = clock();
@@ -295,7 +304,11 @@ export function createOtp(options: OtpOptions): Otp {
         cause instanceof SendFailedError
           ? cause
           : new SendFailedError({ provider: sender.name, retryable: false, cause });
-      await store.transition(id, "pending", "send_failed", clock());
+      try {
+        await store.transition(id, "pending", "send_failed", clock());
+      } catch {
+        // The text was not sent. A failed status write must not hide that, or the caller cannot tell the send failed.
+      }
       emit({
         type: "send_failed",
         challengeId: id,
@@ -319,6 +332,8 @@ export function createOtp(options: OtpOptions): Otp {
   }
 
   async function checkCode(input: CheckInput): Promise<CheckResult> {
+    rejectNul(input.scope, "scope");
+    rejectNul(input.ip, "ip");
     const { e164 } = parsePhone(input.to, options.phone);
     const maskedTo = maskPhone(e164);
     const ref = subjectOf(e164, input.scope);
@@ -335,6 +350,9 @@ export function createOtp(options: OtpOptions): Otp {
 
     const challenge = await store.getLatest(ref);
     if (!challenge) return { status: "no_challenge" };
+    if (challenge.scope !== ref.scope) return { status: "no_challenge" };
+    // An empty subject key means the store looks challenges up by scope alone. A stored key must be this number.
+    if (challenge.subjectKey !== "" && challenge.subjectKey !== ref.subjectKey) return { status: "no_challenge" };
     if (challenge.status === "locked") return { status: "locked" };
     if (challenge.status === "expired") return { status: "expired" };
     if (challenge.status !== "pending") return { status: "no_challenge" };
@@ -374,7 +392,11 @@ export function createOtp(options: OtpOptions): Otp {
     if (rec?.status !== "approved") throw new NoActiveChallengeError();
     const now = clock();
     if (now - rec.updatedAt > cfg.approvalTtlMs) {
-      await store.transition(rec.id, "approved", "expired", now);
+      const moved = await store.transition(rec.id, "approved", "expired", now);
+      if (!moved) {
+        const again = await store.getById(input.challengeId);
+        if (again?.status === "verified") throw new NoActiveChallengeError();
+      }
       throw new CodeExpiredError();
     }
     if (!(await store.transition(rec.id, "approved", "verified", now))) throw new NoActiveChallengeError();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { InvalidPhoneError, maskPhone, parsePhone, tryParsePhone } from "../src/index.js";
+import { ConfigurationError, InvalidPhoneError, maskPhone, parsePhone, tryParsePhone } from "../src/index.js";
 
 const reason = (input: string, options?: Parameters<typeof parsePhone>[1]): string | undefined => {
   try {
@@ -27,6 +27,9 @@ describe("parsePhone", () => {
   it("classifies the +1 region", () => {
     expect(parsePhone("604 555 0123").nanpRegion).toBe("CA");
     expect(parsePhone("212 555 0123").nanpRegion).toBe("US");
+    expect(parsePhone("428 555 0123").nanpRegion).toBe("CA");
+    expect(parsePhone("753 555 0123").nanpRegion).toBe("CA");
+    expect(parsePhone("942 555 0123").nanpRegion).toBe("CA");
     expect(parsePhone("787 555 0123", { allow: { nanp: ["US_TERRITORY"] } }).nanpRegion).toBe("US_TERRITORY");
     expect(parsePhone("876 555 0123", { allow: { nanp: ["OTHER_NANP"] } }).nanpRegion).toBe("OTHER_NANP");
   });
@@ -59,6 +62,12 @@ describe("parsePhone", () => {
     expect(reason("+1 604 055 0123")).toBe("invalid_number");
     expect(reason("+1 604 911 0123")).toBe("invalid_number");
     expect(reason("+1 911 555 0123")).toBe("invalid_number");
+    expect(reason("+1 500 555 0123")).toBe("invalid_number");
+    expect(reason("+1 600 555 0123")).toBe("invalid_number");
+    expect(reason("+1 700 555 0123")).toBe("invalid_number");
+    expect(reason("+1 710 555 0123")).toBe("invalid_number");
+    expect(reason("+1 822 555 0123")).toBe("toll_free");
+    expect(reason("+1 880 555 0123")).toBe("toll_free");
   });
 
   it("rejects bad shapes with a reason", () => {
@@ -74,7 +83,12 @@ describe("parsePhone", () => {
     expect(reason("+123")).toBe("length");
     expect(reason("+0 604 555 0123")).toBe("length");
     expect(reason("+1234567890123456")).toBe("length");
-    expect(reason("604 555 0123", { defaultCallingCode: "abc" })).toBe("format");
+  });
+
+  it("rejects phone options that cannot work", () => {
+    expect(() => parsePhone("604 555 0123", { defaultCallingCode: "abc" })).toThrow(ConfigurationError);
+    expect(() => parsePhone("+44 7700 900123", { allow: { prefixes: ["+"] } })).toThrow(ConfigurationError);
+    expect(() => tryParsePhone("604 555 0123", { defaultCallingCode: "0" })).toThrow(ConfigurationError);
   });
 
   it("tryParsePhone returns null instead of throwing", () => {
