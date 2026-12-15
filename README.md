@@ -128,7 +128,7 @@ new code. Use `verifyCode` when you do not need that two-step shape.
 | `config`      | `OtpConfig`                               | see below                                                          |                                                                                                                             |
 | `phone`       | `PhoneOptions`                            | US and Canada                                                      | Parsing and allowed destinations.                                                                                           |
 | `brand`       | `string`                                  | `"Verification"`                                                   | Used by the default message.                                                                                                |
-| `message`     | `({ code, ttlMinutes, brand }) => string` | `"<brand> code: 123456. It expires in 5 minutes. Never share it."` | Build localized text here.                                                                                                  |
+| `message`     | `({ code, ttlMinutes, brand }) => string` | `"<brand> code: 123456. It expires in 5 minutes. Never share it."` | Build localized text here. The default text names the real lifetime.                                                        |
 | `onEvent`     | `(event: OtpEvent) => void`               | none                                                               | Audit hook. Masked number and ids only. A throwing hook is ignored.                                                         |
 | `clock`       | `() => number`                            | `Date.now`                                                         | Milliseconds. For tests.                                                                                                    |
 | `random`      | `(maxExclusive: number) => number`        | `crypto.randomInt`                                                 | For tests.                                                                                                                  |
@@ -142,11 +142,11 @@ Sends a new code and cancels any code still pending for that number and scope. R
 
 Throws `InvalidPhoneError`, `ResendCooldownError`, `RateLimitedError`, `SendFailedError`. A refused request never touches
 the live code. A failed send marks the new challenge `send_failed` and does not start a cooldown, so the user can retry
-at once.
+at once. An address limit that refuses the send does not also use up the per-number allowance.
 
-`scope` is an optional namespace (a user id, an identifier id). It is part of what the code is bound to: a code issued
-for scope A cannot be checked in scope B. Per-number rate limits ignore `scope`, so one number cannot be spammed through
-many accounts.
+`scope` is an optional namespace (a user id, an identifier id). An empty string is the same as leaving it out. It is
+part of what the code is bound to: a code issued for scope A cannot be checked in scope B. Per-number rate limits ignore
+`scope`, so one number cannot be spammed through many accounts.
 
 ### `otp.checkCode({ to, code, scope?, ip? }): Promise<CheckResult>`
 
@@ -178,10 +178,10 @@ Finalizes an `approved` challenge and returns `{ challengeId, verifiedAt }`. Wor
 | Field                     | Default           | Range / meaning                                  |
 | ------------------------- | ----------------- | ------------------------------------------------ |
 | `codeLength`              | `6`               | 4 to 10 digits                                   |
-| `ttlMs`                   | `300000` (5 min)  | 10 seconds to 1 hour                             |
+| `ttlMs`                   | `300000` (5 min)  | integer, 10 seconds to 1 hour                    |
 | `maxAttempts`             | `5`               | 1 to 20 wrong guesses before the challenge locks |
-| `resendCooldownMs`        | `30000`           | at least 0 and shorter than `ttlMs`              |
-| `approvalTtlMs`           | `300000`          | window to call `markVerified` after approval     |
+| `resendCooldownMs`        | `30000`           | integer, at least 0 and shorter than `ttlMs`     |
+| `approvalTtlMs`           | `300000`          | integer; elapsed at exactly this value           |
 | `limits.sendPerSubject`   | 5 per hour        | per phone number, across scopes. `null` disables |
 | `limits.sendPerIp`        | 20 per hour       | per `ip` you pass. `null` disables               |
 | `limits.verifyPerSubject` | 15 per 10 minutes | code submissions per phone number                |
@@ -197,7 +197,8 @@ tryParsePhone("hello"); // null
 maskPhone("+16045550123"); // "+1604•••••23"
 ```
 
-`parsePhone` accepts spaces, dots, dashes, parentheses and a leading `00`. It rejects letters, extensions, malformed +1
+`parsePhone` accepts spaces, dots, dashes (including unicode dashes and a minus sign), parentheses, invisible format
+marks, and a leading `00`. It rejects letters, extensions, malformed +1
 numbers (invalid area code or exchange), premium-rate (900, 976), toll-free, and other non-geographic numbers, and
 anything outside the allowed destinations. By default only +1 numbers in the US and Canada are allowed. This also blocks
 the Caribbean +1 area codes and US territories where SMS-pumping fraud concentrates. Widen it on purpose:
@@ -231,7 +232,11 @@ Every error extends `OtpError` and carries a stable `code`. Messages never conta
 ```ts
 interface Sender {
   readonly name: string;
-  send(message: { to: string; body: string }): Promise<{ id: string; provider: string; delivered: boolean }>;
+  send(message: {
+    to: string;
+    body: string;
+    expiresInMs?: number; // set by createOtp to the code lifetime
+  }): Promise<{ id: string; provider: string; delivered: boolean }>;
 }
 ```
 
@@ -259,7 +264,9 @@ const sender = createAwsSmsSender({
 });
 ```
 
-Messages go out as `TRANSACTIONAL`. Errors become `SendFailedError`: throttling, internal errors and 5xx are
+Messages go out as `TRANSACTIONAL`. When `timeToLiveSeconds` is omitted, a send from `createOtp` asks AWS to stop
+trying after the code expires (AWS allows 5 seconds to 72 hours). Set `timeToLiveSeconds` to choose a different bound.
+Errors become `SendFailedError`: throttling, internal errors and 5xx are
 `retryable`; validation, access, opted-out and missing-resource errors are not. The AWS error is kept as `cause` and its
 name as `providerCode`; its message is not copied, because AWS can echo request fields. Pass `client` to share an
 existing SDK client or inject a fake. Everything you need to turn AWS on is in [docs/AWS-GO-LIVE.md](docs/AWS-GO-LIVE.md).

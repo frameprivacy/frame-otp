@@ -106,6 +106,15 @@ describe("MemoryRateLimiter", () => {
     expect((await l.consume("long", { limit: 1, windowMs: 60_000 })).allowed).toBe(false);
   });
 
+  it("does not shorten a live window when a later call passes a shorter one", async () => {
+    let now = 0;
+    const l = new MemoryRateLimiter(() => now);
+    expect((await l.consume("k", { limit: 1, windowMs: 60_000 })).allowed).toBe(true);
+    now += 1_000;
+    const again = await l.consume("k", { limit: 1, windowMs: 10 });
+    expect(again).toEqual({ allowed: false, retryAfterMs: 59_000 });
+  });
+
   it("sweeps expired windows when it grows large", async () => {
     let now = 0;
     const l = new MemoryRateLimiter(() => now);

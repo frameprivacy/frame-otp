@@ -181,6 +181,21 @@ describe("checkCode", () => {
     expect((await otp.checkCode({ to: PHONE, code: code() })).status).toBe("expired");
   });
 
+  it("reports no_challenge when the attempt can no longer be counted", async () => {
+    const inner = new MemoryChallengeStore();
+    const store: ChallengeStore = {
+      getLatest: (s) => inner.getLatest(s),
+      getById: (id) => inner.getById(id),
+      replacePending: (s, r) => inner.replacePending(s, r),
+      incrementAttempts: () => Promise.resolve(null),
+      transition: (id, from, to, now) => inner.transition(id, from, to, now),
+    };
+    const { otp, code } = setup({ store });
+    await otp.startVerification({ to: PHONE });
+    expect((await otp.checkCode({ to: PHONE, code: code() })).status).toBe("no_challenge");
+    expect(inner.all()[0]?.attempts).toBe(0);
+  });
+
   it("still accepts a code in the last millisecond", async () => {
     const { otp, code, advance } = setup();
     await otp.startVerification({ to: PHONE });
@@ -202,11 +217,44 @@ describe("checkCode", () => {
     expect(await otp.checkCode({ to: PHONE, code: "123456" })).toEqual({ status: "no_challenge" });
   });
 
+  it("names a one minute lifetime in the singular and a short one in seconds", async () => {
+    const minute = setup({ config: { ttlMs: 60_000, resendCooldownMs: 0 } });
+    await minute.otp.startVerification({ to: PHONE });
+    expect(minute.sender.sent[0]?.body).toMatch(
+      /^Verification code: \d{6}\. It expires in 1 minute\. Never share it\.$/,
+    );
+    const brief = setup({ config: { ttlMs: 10_000, resendCooldownMs: 0 } });
+    await brief.otp.startVerification({ to: PHONE });
+    expect(brief.sender.sent[0]?.body).toContain("expires in 10 seconds");
+  });
+
   it("accepts a unicode dash in the typed code", async () => {
     const { otp, code } = setup();
     await otp.startVerification({ to: PHONE });
     const c = code();
     expect((await otp.checkCode({ to: PHONE, code: `${c.slice(0, 3)}\u2013${c.slice(3)}` })).status).toBe("approved");
+  });
+
+  it("accepts a zero-width space in the typed code", async () => {
+    const { otp, code } = setup();
+    await otp.startVerification({ to: PHONE });
+    const c = code();
+    expect((await otp.checkCode({ to: PHONE, code: `${c.slice(0, 3)}\u200b${c.slice(3)}` })).status).toBe("approved");
+  });
+
+  it("treats an empty scope as no scope", async () => {
+    const { otp, code, store } = setup();
+    await otp.startVerification({ to: PHONE, scope: "" });
+    expect(store.all()[0]?.scope).toBeNull();
+    expect((await otp.checkCode({ to: PHONE, code: code() })).status).toBe("approved");
+  });
+
+  it("still accepts a challenge stored with an empty scope", async () => {
+    const inner = new MemoryChallengeStore();
+    const store = viewStore(inner, (r) => ({ ...r, scope: "" }));
+    const { otp, code } = setup({ store });
+    await otp.startVerification({ to: PHONE });
+    expect((await otp.checkCode({ to: PHONE, code: code(), scope: "" })).status).toBe("approved");
   });
 
   it("keeps scopes apart", async () => {
@@ -316,6 +364,24 @@ describe("markVerified", () => {
     expect(events.at(-1)?.type).toBe("verified");
   });
 
+  it("reports no active challenge when finalize loses the race", async () => {
+    const inner = new MemoryChallengeStore();
+    const store: ChallengeStore = {
+      getLatest: (s) => inner.getLatest(s),
+      getById: (id) => inner.getById(id),
+      replacePending: (s, r) => inner.replacePending(s, r),
+      incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
+      transition: (id, from, to, now) =>
+        from === "approved" && to === "verified" ? Promise.resolve(false) : inner.transition(id, from, to, now),
+    };
+    const { otp, code } = setup({ store });
+    await otp.startVerification({ to: PHONE });
+    const r = await otp.checkCode({ to: PHONE, code: code() });
+    if (r.status !== "approved") throw new Error("expected approved");
+    await expect(otp.markVerified({ challengeId: r.challengeId })).rejects.toBeInstanceOf(NoActiveChallengeError);
+    expect(inner.all()[0]?.status).toBe("approved");
+  });
+
   it("refuses a challenge that was never approved", async () => {
     const { otp } = setup();
     const s = await otp.startVerification({ to: PHONE });
@@ -364,6 +430,25 @@ describe("markVerified", () => {
     advance(5 * 60_000 + 1);
     await expect(otp.markVerified({ challengeId: r.challengeId })).rejects.toBeInstanceOf(CodeExpiredError);
     expect(inner.all()[0]?.status).toBe("approved");
+  });
+
+  it("still finalizes an approval in the last millisecond", async () => {
+    const { otp, code, advance } = setup();
+    await otp.startVerification({ to: PHONE });
+    const r = await otp.checkCode({ to: PHONE, code: code() });
+    if (r.status !== "approved") throw new Error("expected approved");
+    advance(5 * 60_000 - 1);
+    expect((await otp.markVerified({ challengeId: r.challengeId })).challengeId).toBe(r.challengeId);
+  });
+
+  it("refuses an approval once the window has fully elapsed", async () => {
+    const { otp, code, advance, store } = setup();
+    await otp.startVerification({ to: PHONE });
+    const r = await otp.checkCode({ to: PHONE, code: code() });
+    if (r.status !== "approved") throw new Error("expected approved");
+    advance(5 * 60_000);
+    await expect(otp.markVerified({ challengeId: r.challengeId })).rejects.toBeInstanceOf(CodeExpiredError);
+    expect(store.all()[0]?.status).toBe("expired");
   });
 
   it("gives up when the approval window passes", async () => {
@@ -471,6 +556,42 @@ describe("rate limits", () => {
     const r = await otp.checkCode({ to: PHONE, code: code() });
     expect(r).toMatchObject({ status: "rate_limited", scope: "verify_subject" });
     await expect(otp.verifyCode({ to: PHONE, code: code() })).rejects.toBeInstanceOf(RateLimitedError);
+  });
+
+  it("a refused address limit does not spend the per-number send budget", async () => {
+    const { otp } = setup({
+      config: {
+        resendCooldownMs: 0,
+        limits: {
+          sendPerIp: { limit: 1, windowMs: 60_000 },
+          sendPerSubject: { limit: 1, windowMs: 60_000 },
+        },
+      },
+    });
+    await otp.startVerification({ to: "+16045550101", ip: "203.0.113.5" });
+    await expect(otp.startVerification({ to: PHONE, ip: "203.0.113.5" })).rejects.toMatchObject({ scope: "send_ip" });
+    await otp.startVerification({ to: PHONE, ip: "203.0.113.6" });
+  });
+
+  it("a refused address limit does not spend the per-number check budget", async () => {
+    const { otp, code } = setup({
+      config: {
+        limits: {
+          verifyPerIp: { limit: 1, windowMs: 60_000 },
+          verifyPerSubject: { limit: 1, windowMs: 60_000 },
+        },
+      },
+    });
+    await otp.startVerification({ to: PHONE });
+    const bad = wrongCode(code());
+    expect(await otp.checkCode({ to: "+16045550199", code: bad, ip: "198.51.100.9" })).toMatchObject({
+      status: "no_challenge",
+    });
+    expect(await otp.checkCode({ to: PHONE, code: bad, ip: "198.51.100.9" })).toMatchObject({
+      status: "rate_limited",
+      scope: "verify_ip",
+    });
+    expect((await otp.checkCode({ to: PHONE, code: code(), ip: "198.51.100.10" })).status).toBe("approved");
   });
 
   it("limits submissions per address", async () => {
@@ -624,8 +745,13 @@ describe("configuration", () => {
     ["cooldown longer than ttl", { ttlMs: 60_000, resendCooldownMs: 60_000 }],
     ["negative cooldown", { resendCooldownMs: -1 }],
     ["tiny approval window", { approvalTtlMs: 10 }],
+    ["fractional ttl", { ttlMs: 60_000.5 }],
+    ["fractional cooldown", { resendCooldownMs: 1.5 }],
+    ["fractional approval window", { approvalTtlMs: 1000.5 }],
     ["zero limit", { limits: { sendPerIp: { limit: 0, windowMs: 1000 } } }],
     ["zero window", { limits: { verifyPerIp: { limit: 1, windowMs: 0 } } }],
+    ["fractional rate window", { limits: { sendPerIp: { limit: 1, windowMs: 1.5 } } }],
+    ["infinite rate window", { limits: { sendPerIp: { limit: 1, windowMs: Number.POSITIVE_INFINITY } } }],
   ])("rejects %s", (_name, config) => {
     expect(bad(config)).toThrow(ConfigurationError);
   });

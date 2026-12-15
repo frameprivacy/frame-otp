@@ -31,7 +31,11 @@ export interface AwsSmsSenderOptions {
   messageType?: "TRANSACTIONAL" | "PROMOTIONAL";
   /** Refuses any message AWS would price above this many USD. For example `"0.05"`. Optional safety net. */
   maxPriceUsd?: string;
-  /** Seconds AWS keeps trying to deliver before it gives up. Default: the code's own lifetime is the better bound. */
+  /**
+   * Seconds AWS keeps trying to deliver before it gives up. Integer from 5 to 259200, the range AWS accepts.
+   * When omitted, a message from `createOtp` uses the code lifetime (at least 5 seconds). A direct `send` with no
+   * `expiresInMs` leaves AWS on its 72 hour default.
+   */
   timeToLiveSeconds?: number;
   /**
    * Asks AWS to validate the request without sending or charging. Use it to test credentials, the origination identity and
@@ -68,6 +72,20 @@ function describe(cause: unknown): { retryable: boolean; code: string | undefine
   return { retryable, code: name };
 }
 
+/** AWS accepts TimeToLive from 5 seconds through 72 hours. */
+const AWS_TTL_MIN_SECONDS = 5;
+const AWS_TTL_MAX_SECONDS = 259_200;
+
+/**
+ * Explicit `timeToLiveSeconds` wins. Otherwise a code lifetime on the message is clamped into the range AWS accepts,
+ * so a short code cannot make the request fail validation.
+ */
+function deliverySeconds(explicit: number | undefined, expiresInMs: number | undefined): number | undefined {
+  if (explicit !== undefined) return explicit;
+  if (expiresInMs === undefined || !Number.isFinite(expiresInMs)) return undefined;
+  return Math.min(AWS_TTL_MAX_SECONDS, Math.max(AWS_TTL_MIN_SECONDS, Math.ceil(expiresInMs / 1000)));
+}
+
 function buildClient(options: AwsSmsSenderOptions): AwsSmsClient {
   if (!options.region) throw new ConfigurationError("region is required when no client is passed");
   const config: PinpointSMSVoiceV2ClientConfig = {
@@ -85,28 +103,32 @@ function buildClient(options: AwsSmsSenderOptions): AwsSmsClient {
  * Importing this needs `@aws-sdk/client-pinpoint-sms-voice-v2`, an optional peer dependency.
  */
 export function createAwsSmsSender(options: AwsSmsSenderOptions): Sender {
-  if (!options.originationIdentity.trim()) throw new ConfigurationError("originationIdentity is required");
+  const originationIdentity = options.originationIdentity.trim();
+  if (!originationIdentity) throw new ConfigurationError("originationIdentity is required");
   const maxPrice = options.maxPriceUsd?.trim();
   if (maxPrice && !/^\d+(?:\.\d+)?$/.test(maxPrice))
     throw new ConfigurationError("maxPriceUsd must be a decimal number of US dollars");
   if (
     options.timeToLiveSeconds !== undefined &&
-    (!Number.isInteger(options.timeToLiveSeconds) || options.timeToLiveSeconds < 1)
+    (!Number.isInteger(options.timeToLiveSeconds) ||
+      options.timeToLiveSeconds < AWS_TTL_MIN_SECONDS ||
+      options.timeToLiveSeconds > AWS_TTL_MAX_SECONDS)
   )
-    throw new ConfigurationError("timeToLiveSeconds must be a positive integer");
+    throw new ConfigurationError("timeToLiveSeconds must be an integer from 5 to 259200");
   const client = options.client ?? buildClient(options);
 
   return {
     name: "aws-sms",
     async send(message: SmsMessage): Promise<SendReceipt> {
+      const timeToLive = deliverySeconds(options.timeToLiveSeconds, message.expiresInMs);
       const input: SendTextMessageCommandInput = {
         DestinationPhoneNumber: message.to,
-        OriginationIdentity: options.originationIdentity,
+        OriginationIdentity: originationIdentity,
         MessageBody: message.body,
         MessageType: options.messageType ?? "TRANSACTIONAL",
         ...(options.configurationSetName ? { ConfigurationSetName: options.configurationSetName } : {}),
         ...(maxPrice ? { MaxPrice: maxPrice } : {}),
-        ...(options.timeToLiveSeconds ? { TimeToLive: options.timeToLiveSeconds } : {}),
+        ...(timeToLive !== undefined ? { TimeToLive: timeToLive } : {}),
         ...(options.dryRun ? { DryRun: true } : {}),
       };
       try {

@@ -106,6 +106,55 @@ describe("createAwsSmsSender", () => {
     expect(() => createAwsSmsSender({ originationIdentity: "phone-abc", client, timeToLiveSeconds: 0 })).toThrow(
       ConfigurationError,
     );
+    expect(() => createAwsSmsSender({ originationIdentity: "phone-abc", client, timeToLiveSeconds: 4 })).toThrow(
+      ConfigurationError,
+    );
+    expect(() => createAwsSmsSender({ originationIdentity: "phone-abc", client, timeToLiveSeconds: 259_201 })).toThrow(
+      ConfigurationError,
+    );
+  });
+
+  it("trims the origination identity", async () => {
+    const { client, commands } = fakeClient(() => Promise.resolve({ MessageId: "m" }));
+    const s = createAwsSmsSender({ originationIdentity: "  phone-abc  ", client });
+    await s.send({ to: "+16045550123", body: "x" });
+    expect(commands[0]?.input.OriginationIdentity).toBe("phone-abc");
+  });
+
+  it("uses the code lifetime as TimeToLive and clamps it into the AWS range", async () => {
+    const five = fakeClient(() => Promise.resolve({ MessageId: "m" }));
+    await createAwsSmsSender({ originationIdentity: "phone-abc", client: five.client }).send({
+      to: "+16045550123",
+      body: "x",
+      expiresInMs: 300_000,
+    });
+    expect(five.commands[0]?.input.TimeToLive).toBe(300);
+
+    const short = fakeClient(() => Promise.resolve({ MessageId: "m" }));
+    await createAwsSmsSender({ originationIdentity: "phone-abc", client: short.client }).send({
+      to: "+16045550123",
+      body: "x",
+      expiresInMs: 1_000,
+    });
+    expect(short.commands[0]?.input.TimeToLive).toBe(5);
+
+    const huge = fakeClient(() => Promise.resolve({ MessageId: "m" }));
+    await createAwsSmsSender({ originationIdentity: "phone-abc", client: huge.client }).send({
+      to: "+16045550123",
+      body: "x",
+      expiresInMs: 300_000_000,
+    });
+    expect(huge.commands[0]?.input.TimeToLive).toBe(259_200);
+
+    const explicit = fakeClient(() => Promise.resolve({ MessageId: "m" }));
+    await createAwsSmsSender({ originationIdentity: "phone-abc", client: explicit.client, timeToLiveSeconds: 60 }).send(
+      {
+        to: "+16045550123",
+        body: "x",
+        expiresInMs: 300_000,
+      },
+    );
+    expect(explicit.commands[0]?.input.TimeToLive).toBe(60);
   });
 
   it("builds a real SDK client from a region without calling AWS", () => {
@@ -128,6 +177,7 @@ describe("createAwsSmsSender", () => {
     });
     const r = await otp.startVerification({ to: "(604) 555-0123" });
     expect(r).toMatchObject({ provider: "aws-sms", messageId: "msg-9", delivered: true });
+    expect(commands[0]?.input.TimeToLive).toBe(300);
     const body = commands[0]?.input.MessageBody ?? "";
     const code = /\b(\d{6})\b/.exec(body)?.[1] ?? "";
     expect((await otp.verifyCode({ to: "+16045550123", code })).verifiedAt).toBeGreaterThan(0);

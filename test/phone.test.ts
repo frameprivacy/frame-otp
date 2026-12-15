@@ -1,4 +1,12 @@
 import { describe, expect, it } from "vitest";
+import {
+  CANADA_AREA_CODES,
+  NON_GEOGRAPHIC_AREA_CODES,
+  OTHER_NANP_AREA_CODES,
+  PREMIUM_AREA_CODES,
+  TOLL_FREE_AREA_CODES,
+  US_TERRITORY_AREA_CODES,
+} from "../src/area-codes.js";
 import { ConfigurationError, InvalidPhoneError, maskPhone, parsePhone, tryParsePhone } from "../src/index.js";
 
 const reason = (input: string, options?: Parameters<typeof parsePhone>[1]): string | undefined => {
@@ -19,7 +27,10 @@ describe("parsePhone", () => {
     ["001 604 555 0123", "+16045550123"],
     ["+1-604-555-0123", "+16045550123"],
     ["  6045550123  ", "+16045550123"],
-    ["+1\u00a0780\u2011555 0199".replace("\u2011", "-"), "+17805550199"],
+    ["+1\u00a0780\u2011555 0199", "+17805550199"],
+    ["+1\u2212604\u2212555\u22120123", "+16045550123"],
+    ["604\u00ad555\u00ad0123", "+16045550123"],
+    ["604\u200b555\u200b0123", "+16045550123"],
   ])("reads %s as %s", (input, e164) => {
     expect(parsePhone(input).e164).toBe(e164);
   });
@@ -30,6 +41,9 @@ describe("parsePhone", () => {
     expect(parsePhone("428 555 0123").nanpRegion).toBe("CA");
     expect(parsePhone("753 555 0123").nanpRegion).toBe("CA");
     expect(parsePhone("942 555 0123").nanpRegion).toBe("CA");
+    expect(parsePhone("273 555 0123").nanpRegion).toBe("CA");
+    expect(parsePhone("568 555 0123").nanpRegion).toBe("CA");
+    expect(parsePhone("851 555 0123").nanpRegion).toBe("CA");
     expect(parsePhone("787 555 0123", { allow: { nanp: ["US_TERRITORY"] } }).nanpRegion).toBe("US_TERRITORY");
     expect(parsePhone("876 555 0123", { allow: { nanp: ["OTHER_NANP"] } }).nanpRegion).toBe("OTHER_NANP");
   });
@@ -80,6 +94,7 @@ describe("parsePhone", () => {
     expect(reason("555 0123")).toBe("length");
     expect(reason("+1 604 555 012")).toBe("length");
     expect(reason("+1 604 555 01234")).toBe("length");
+    expect(reason("+")).toBe("format");
     expect(reason("+123")).toBe("length");
     expect(reason("+0 604 555 0123")).toBe("length");
     expect(reason("+1234567890123456")).toBe("length");
@@ -89,6 +104,24 @@ describe("parsePhone", () => {
     expect(() => parsePhone("604 555 0123", { defaultCallingCode: "abc" })).toThrow(ConfigurationError);
     expect(() => parsePhone("+44 7700 900123", { allow: { prefixes: ["+"] } })).toThrow(ConfigurationError);
     expect(() => tryParsePhone("604 555 0123", { defaultCallingCode: "0" })).toThrow(ConfigurationError);
+  });
+
+  it("keeps area code sets disjoint", () => {
+    const seen = new Map<string, string>();
+    const sets: readonly (readonly [string, ReadonlySet<string>])[] = [
+      ["CA", CANADA_AREA_CODES],
+      ["US_TERRITORY", US_TERRITORY_AREA_CODES],
+      ["OTHER_NANP", OTHER_NANP_AREA_CODES],
+      ["premium", PREMIUM_AREA_CODES],
+      ["toll_free", TOLL_FREE_AREA_CODES],
+      ["non_geographic", NON_GEOGRAPHIC_AREA_CODES],
+    ];
+    for (const [name, set] of sets) {
+      for (const code of set) {
+        expect(seen.get(code), code).toBeUndefined();
+        seen.set(code, name);
+      }
+    }
   });
 
   it("tryParsePhone returns null instead of throwing", () => {

@@ -69,7 +69,7 @@ export class MemoryChallengeStore implements ChallengeStore {
 
 /** Fixed-window {@link RateLimiter} in process memory. The default limiter; inject a shared one for several instances. */
 export class MemoryRateLimiter implements RateLimiter {
-  /** `windowMs` is the rule this key was last counted with, so a sweep does not borrow another key's window. */
+  /** `windowMs` is the duration the window started with. A later call cannot shorten a window that is still open. */
   private readonly windows = new Map<string, { start: number; count: number; windowMs: number }>();
 
   constructor(private readonly clock: () => number = Date.now) {}
@@ -77,15 +77,13 @@ export class MemoryRateLimiter implements RateLimiter {
   consume(key: string, rule: RateLimitRule): Promise<RateLimitVerdict> {
     const now = this.clock();
     let w = this.windows.get(key);
-    if (!w || now - w.start >= rule.windowMs) {
+    if (!w || now - w.start >= w.windowMs) {
       w = { start: now, count: 0, windowMs: rule.windowMs };
       this.windows.set(key, w);
       if (this.windows.size > 50_000) this.sweep(now);
-    } else {
-      w.windowMs = rule.windowMs;
     }
     if (w.count >= rule.limit)
-      return Promise.resolve({ allowed: false, retryAfterMs: Math.max(1, w.start + rule.windowMs - now) });
+      return Promise.resolve({ allowed: false, retryAfterMs: Math.max(1, w.start + w.windowMs - now) });
     w.count += 1;
     return Promise.resolve({ allowed: true, retryAfterMs: 0 });
   }

@@ -37,7 +37,8 @@ export interface PhoneOptions {
 }
 
 const E164 = /^\+[1-9]\d{6,14}$/;
-const FORMATTING = /[\s().\-\u00a0\u2010-\u2015]/g;
+/** Characters people paste around a number: spaces, punctuation, unicode dashes, and invisible format marks. */
+const FORMATTING = /[\s().\-\u00a0\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\u2010-\u2015\u2212]/g;
 
 /** Rejects phone options that cannot work. Called from {@link parsePhone} and from `createOtp`. */
 export function assertPhoneOptions(options: PhoneOptions = {}): void {
@@ -69,7 +70,8 @@ export function parsePhone(input: string, options: PhoneOptions = {}): PhoneNumb
   assertPhoneOptions(options);
   const raw = input.trim();
   if (raw === "") throw new InvalidPhoneError("empty");
-  if (/[^\d+\s().\-\u00a0\u2010-\u2015]/.test(raw)) throw new InvalidPhoneError("format");
+  if (/[^\d+\s().\-\u00a0\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\u2010-\u2015\u2212]/.test(raw))
+    throw new InvalidPhoneError("format");
   let s = raw.replace(FORMATTING, "");
   if (s.startsWith("00")) s = `+${s.slice(2)}`;
   if (s.includes("+") && (!s.startsWith("+") || s.slice(1).includes("+"))) throw new InvalidPhoneError("format");

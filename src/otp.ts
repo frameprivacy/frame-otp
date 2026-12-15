@@ -75,7 +75,10 @@ export interface OtpOptions {
   phone?: PhoneOptions;
   /** Name shown in the default message. Default `"Verification"`. */
   brand?: string;
-  /** Builds the text. Default: `"<brand> code: 123456. It expires in 5 minutes. Never share it."` */
+  /**
+   * Builds the text. Default: `"<brand> code: 123456. It expires in 5 minutes. Never share it."`
+   * The default names the real lifetime ("1 minute", "30 seconds") rather than always saying "minutes".
+   */
   message?: (context: { code: string; ttlMinutes: number; brand: string }) => string;
   /** Called for notable events. Payloads hold a masked number and ids only. Errors thrown here are ignored. */
   onEvent?: (event: OtpEvent) => void;
@@ -166,18 +169,27 @@ function resolve(config: OtpConfig = {}): Resolved {
     bad("codeLength must be an integer from 4 to 10");
   if (!Number.isInteger(r.maxAttempts) || r.maxAttempts < 1 || r.maxAttempts > 20)
     bad("maxAttempts must be an integer from 1 to 20");
-  if (!(r.ttlMs >= 10_000 && r.ttlMs <= HOUR)) bad("ttlMs must be between 10 seconds and 1 hour");
-  if (!(r.resendCooldownMs >= 0 && r.resendCooldownMs < r.ttlMs))
-    bad("resendCooldownMs must be at least 0 and shorter than ttlMs");
-  if (!(r.approvalTtlMs >= 1000 && r.approvalTtlMs <= HOUR)) bad("approvalTtlMs must be between 1 second and 1 hour");
+  if (!Number.isInteger(r.ttlMs) || !(r.ttlMs >= 10_000 && r.ttlMs <= HOUR))
+    bad("ttlMs must be an integer between 10 seconds and 1 hour");
+  if (!Number.isInteger(r.resendCooldownMs) || !(r.resendCooldownMs >= 0 && r.resendCooldownMs < r.ttlMs))
+    bad("resendCooldownMs must be an integer, at least 0 and shorter than ttlMs");
+  if (!Number.isInteger(r.approvalTtlMs) || !(r.approvalTtlMs >= 1000 && r.approvalTtlMs <= HOUR))
+    bad("approvalTtlMs must be an integer between 1 second and 1 hour");
   for (const rule of [r.sendPerSubject, r.sendPerIp, r.verifyPerSubject, r.verifyPerIp])
-    if (rule && !(Number.isInteger(rule.limit) && rule.limit > 0 && rule.windowMs > 0))
+    if (
+      rule &&
+      !(Number.isInteger(rule.limit) && rule.limit > 0 && Number.isInteger(rule.windowMs) && rule.windowMs > 0)
+    )
       bad("rate limit rules need a positive integer limit and windowMs");
   return r;
 }
 
-const defaultMessage = (c: { code: string; ttlMinutes: number; brand: string }): string =>
-  `${c.brand} code: ${c.code}. It expires in ${String(c.ttlMinutes)} minutes. Never share it.`;
+/** How the default text names the lifetime. It never claims more time than the code has. */
+function formatLifetime(ttlMs: number): string {
+  if (ttlMs < MINUTE) return `${String(Math.round(ttlMs / 1000))} seconds`;
+  const minutes = Math.floor(ttlMs / MINUTE);
+  return `${String(minutes)} ${minutes === 1 ? "minute" : "minutes"}`;
+}
 
 /** The verification service. Build one with {@link createOtp}. */
 export interface Otp {
@@ -217,7 +229,10 @@ export function createOtp(options: OtpOptions): Otp {
   const clock = options.clock ?? Date.now;
   const limiter = options.rateLimiter ?? new MemoryRateLimiter(clock);
   const brand = options.brand ?? "Verification";
-  const compose = options.message ?? defaultMessage;
+  const compose =
+    options.message ??
+    ((c: { code: string; ttlMinutes: number; brand: string }): string =>
+      `${c.brand} code: ${c.code}. It expires in ${formatLifetime(cfg.ttlMs)}. Never share it.`);
   const { store } = options;
   const emit = (event: OtpEvent): void => {
     try {
@@ -228,25 +243,24 @@ export function createOtp(options: OtpOptions): Otp {
   };
 
   const subjectOf = (e164: string, scope: string | undefined): SubjectRef => ({
-    scope: scope ?? null,
+    // "" and omitted are one scope. A stored "" from an older release still matches, see the check below.
+    scope: scope === undefined || scope === "" ? null : scope,
     subjectKey: keyedHash(secret, "subject", e164),
   });
 
-  /** Consumes every rule so each bucket counts the attempt, then reports the worst refusal. */
+  /**
+   * Counts address limits before per-number limits. The first refusal is returned immediately, so a blocked address
+   * does not also spend the number's budget.
+   */
   async function limit(
     checks: readonly { scope: RateLimitScope; key: string; rule: RateLimitRule | null }[],
   ): Promise<{ scope: RateLimitScope; retryAfterMs: number } | null> {
-    const active = checks.filter(
-      (c): c is { scope: RateLimitScope; key: string; rule: RateLimitRule } => c.rule !== null,
-    );
-    const verdicts = await Promise.all(active.map((c) => limiter.consume(c.key, c.rule)));
-    let worst: { scope: RateLimitScope; retryAfterMs: number } | null = null;
-    verdicts.forEach((v, i) => {
-      const c = active[i];
-      if (!v.allowed && c && (!worst || v.retryAfterMs > worst.retryAfterMs))
-        worst = { scope: c.scope, retryAfterMs: v.retryAfterMs };
-    });
-    return worst;
+    for (const c of checks) {
+      if (c.rule === null) continue;
+      const verdict = await limiter.consume(c.key, c.rule);
+      if (!verdict.allowed) return { scope: c.scope, retryAfterMs: verdict.retryAfterMs };
+    }
+    return null;
   }
 
   const rlKeys = (kind: "send" | "verify", e164: string, ip: string | undefined) => ({
@@ -270,8 +284,8 @@ export function createOtp(options: OtpOptions): Otp {
 
     const keys = rlKeys("send", e164, input.ip);
     const refused = await limit([
-      { scope: "send_subject", key: keys.subject, rule: cfg.sendPerSubject },
       { scope: "send_ip", key: keys.ip ?? "", rule: keys.ip === null ? null : cfg.sendPerIp },
+      { scope: "send_subject", key: keys.subject, rule: cfg.sendPerSubject },
     ]);
     if (refused) throw new RateLimitedError(refused.scope, refused.retryAfterMs);
 
@@ -298,6 +312,7 @@ export function createOtp(options: OtpOptions): Otp {
       receipt = await sender.send({
         to: e164,
         body: compose({ code, ttlMinutes: Math.max(1, Math.round(cfg.ttlMs / MINUTE)), brand }),
+        expiresInMs: cfg.ttlMs,
       });
     } catch (cause) {
       const failure =
@@ -340,8 +355,8 @@ export function createOtp(options: OtpOptions): Otp {
 
     const keys = rlKeys("verify", e164, input.ip);
     const refused = await limit([
-      { scope: "verify_subject", key: keys.subject, rule: cfg.verifyPerSubject },
       { scope: "verify_ip", key: keys.ip ?? "", rule: keys.ip === null ? null : cfg.verifyPerIp },
+      { scope: "verify_subject", key: keys.subject, rule: cfg.verifyPerSubject },
     ]);
     if (refused) return { status: "rate_limited", ...refused };
 
@@ -350,20 +365,23 @@ export function createOtp(options: OtpOptions): Otp {
 
     const challenge = await store.getLatest(ref);
     if (!challenge) return { status: "no_challenge" };
-    if (challenge.scope !== ref.scope) return { status: "no_challenge" };
+    // null and "" are the same scope, including rows written before empty scopes were normalized.
+    if ((challenge.scope ?? "") !== (ref.scope ?? "")) return { status: "no_challenge" };
     // An empty subject key means the store looks challenges up by scope alone. A stored key must be this number.
     if (challenge.subjectKey !== "" && challenge.subjectKey !== ref.subjectKey) return { status: "no_challenge" };
     if (challenge.status === "locked") return { status: "locked" };
     if (challenge.status === "expired") return { status: "expired" };
     if (challenge.status !== "pending") return { status: "no_challenge" };
 
-    if (clock() >= challenge.expiresAt) {
-      await store.transition(challenge.id, "pending", "expired", clock());
+    // One timestamp for the whole check, so the expiry decision and the stored attempt cannot disagree.
+    const now = clock();
+    if (now >= challenge.expiresAt) {
+      await store.transition(challenge.id, "pending", "expired", now);
       return { status: "expired" };
     }
 
     // The guess is counted before it is compared, so parallel guesses cannot exceed maxAttempts.
-    const counted = await store.incrementAttempts(challenge.id, clock());
+    const counted = await store.incrementAttempts(challenge.id, now);
     if (!counted) return { status: "no_challenge" };
     // The budget is already spent. The guess that spent it locks the challenge; if that guess is still in flight (or
     // crashed), this one is refused without changing state, so a correct code racing the last guess is not pre-empted.
@@ -372,14 +390,14 @@ export function createOtp(options: OtpOptions): Otp {
 
     if (constantTimeEqual(hashCode(secret, rec, code), rec.codeHash)) {
       // Only one of several parallel submissions of the right code wins this compare-and-set.
-      if (!(await store.transition(rec.id, "pending", "approved", clock()))) return { status: "no_challenge" };
+      if (!(await store.transition(rec.id, "pending", "approved", now))) return { status: "no_challenge" };
       emit({ type: "code_approved", challengeId: rec.id, maskedTo });
       return { status: "approved", challengeId: rec.id, to: e164 };
     }
 
     const attemptsRemaining = Math.max(0, rec.maxAttempts - rec.attempts);
     if (attemptsRemaining === 0) {
-      await store.transition(rec.id, "pending", "locked", clock());
+      await store.transition(rec.id, "pending", "locked", now);
       emit({ type: "challenge_locked", challengeId: rec.id, maskedTo });
       return { status: "locked" };
     }
@@ -391,7 +409,7 @@ export function createOtp(options: OtpOptions): Otp {
     const rec = await store.getById(input.challengeId);
     if (rec?.status !== "approved") throw new NoActiveChallengeError();
     const now = clock();
-    if (now - rec.updatedAt > cfg.approvalTtlMs) {
+    if (now - rec.updatedAt >= cfg.approvalTtlMs) {
       const moved = await store.transition(rec.id, "approved", "expired", now);
       if (!moved) {
         const again = await store.getById(input.challengeId);

@@ -17,8 +17,9 @@ export const generateSalt = (): string => randomBytes(16).toString("base64url");
 /** A random UUID (version 4), so stores with a uuid column can use it as is. */
 export const generateId = (): string => randomUUID();
 
-/** Spaces and dashes people paste around or inside a code are ignored, including unicode dashes. */
-export const normalizeCode = (raw: string): string => raw.replace(/[\s\-\u00ad\u2010-\u2015\u2212]/g, "");
+/** Spaces, dashes, and invisible format marks people paste around or inside a code are ignored. */
+export const normalizeCode = (raw: string): string =>
+  raw.replace(/[\s\-\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\u2010-\u2015\u2212]/g, "");
 
 const mac = (secret: string, ...parts: string[]): string => {
   const h = createHmac("sha256", secret);

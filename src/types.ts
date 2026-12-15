@@ -78,6 +78,11 @@ export interface SmsMessage {
   /** E.164 destination. */
   readonly to: string;
   readonly body: string;
+  /**
+   * Milliseconds until the code expires. `createOtp` sets this. Senders may stop delivery after it.
+   * Callers that do not know a lifetime omit it.
+   */
+  readonly expiresInMs?: number;
 }
 
 export interface SendReceipt {

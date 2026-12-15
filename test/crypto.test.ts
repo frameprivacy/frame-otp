@@ -37,6 +37,8 @@ describe("normalizeCode", () => {
     expect(normalizeCode("12\t34\n56")).toBe("123456");
     expect(normalizeCode("123\u2013456")).toBe("123456");
     expect(normalizeCode("123\u2212456")).toBe("123456");
+    expect(normalizeCode("123\u200b456")).toBe("123456");
+    expect(normalizeCode("\u202a123456\u202c")).toBe("123456");
   });
 });
 
