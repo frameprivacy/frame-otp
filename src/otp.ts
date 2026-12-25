@@ -206,6 +206,15 @@ const rejectNul = (value: string | undefined, field: string): void => {
   if (value?.includes("\0")) throw new ConfigurationError(`${field} must not contain a NUL character`);
 };
 
+function isDigitCode(code: string, length: number): boolean {
+  if (code.length !== length) return false;
+  for (let i = 0; i < length; i++) {
+    const c = code.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+}
+
 /** Builds the verification service. Throws {@link ConfigurationError} for options that cannot work. */
 export function createOtp(options: OtpOptions): Otp {
   assertPhoneOptions(options.phone);
@@ -236,16 +245,16 @@ export function createOtp(options: OtpOptions): Otp {
   async function limit(
     checks: readonly { scope: RateLimitScope; key: string; rule: RateLimitRule | null }[],
   ): Promise<{ scope: RateLimitScope; retryAfterMs: number } | null> {
-    const active = checks.filter(
-      (c): c is { scope: RateLimitScope; key: string; rule: RateLimitRule } => c.rule !== null,
-    );
+    const active: { scope: RateLimitScope; key: string; rule: RateLimitRule }[] = [];
+    for (const c of checks) if (c.rule !== null) active.push({ scope: c.scope, key: c.key, rule: c.rule });
     const verdicts = await Promise.all(active.map((c) => limiter.consume(c.key, c.rule)));
     let worst: { scope: RateLimitScope; retryAfterMs: number } | null = null;
-    verdicts.forEach((v, i) => {
+    for (let i = 0; i < verdicts.length; i++) {
+      const v = verdicts[i];
       const c = active[i];
-      if (!v.allowed && c && (!worst || v.retryAfterMs > worst.retryAfterMs))
+      if (v && !v.allowed && c && (!worst || v.retryAfterMs > worst.retryAfterMs))
         worst = { scope: c.scope, retryAfterMs: v.retryAfterMs };
-    });
+    }
     return worst;
   }
 
@@ -346,7 +355,7 @@ export function createOtp(options: OtpOptions): Otp {
     if (refused) return { status: "rate_limited", ...refused };
 
     const code = normalizeCode(input.code);
-    if (!new RegExp(`^\\d{${String(cfg.codeLength)}}$`).test(code)) return { status: "malformed_code" };
+    if (!isDigitCode(code, cfg.codeLength)) return { status: "malformed_code" };
 
     const challenge = await store.getLatest(ref);
     if (!challenge) return { status: "no_challenge" };

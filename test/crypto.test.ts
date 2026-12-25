@@ -37,6 +37,15 @@ describe("normalizeCode", () => {
     expect(normalizeCode("12\t34\n56")).toBe("123456");
     expect(normalizeCode("123\u2013456")).toBe("123456");
     expect(normalizeCode("123\u2212456")).toBe("123456");
+    expect(normalizeCode("123456")).toBe("123456");
+    expect(normalizeCode("123\u00ad456")).toBe("123456");
+    expect(normalizeCode("123\u2010456")).toBe("123456");
+    expect(normalizeCode("123\u2014456")).toBe("123456");
+    expect(normalizeCode("123\u2015456")).toBe("123456");
+    expect(normalizeCode("\u00a0123\u3000456\u00a0")).toBe("123456");
+    expect(normalizeCode("\u2003123\u2028456\ufeff")).toBe("123456");
+    expect(normalizeCode(" 123456")).toBe("123456");
+    expect(normalizeCode("123456 ")).toBe("123456");
   });
 });
 
@@ -62,12 +71,19 @@ describe("hashCode", () => {
       hashCode("k", { id: "a", scope: "bc", salt: "x" }, "1"),
     );
   });
+  it("keeps the published HMAC-SHA256 outputs", () => {
+    expect(hashCode("k", c, "123456")).toBe("JdmP6Hkg7pTC1P2h7beuK5P-djofUELttDyhpxoMkB0");
+    expect(hashCode("k", { ...c, scope: null }, "123456")).toBe("aYmFdzwJHLfBc4oeDT22F34198ofBW-JVs3JDVsQ_Ks");
+    expect(hashCode("", c, "123456")).toBe("5L7N82pLCr2mTjiQiFqTLWRbKMBTyVi04zVfb06vs6E");
+  });
 });
 
 describe("keyedHash, salts and ids", () => {
   it("separates domains", () => {
     expect(keyedHash("k", "a", "v")).not.toBe(keyedHash("k", "b", "v"));
     expect(keyedHash("k", "a", "v")).toBe(keyedHash("k", "a", "v"));
+    expect(keyedHash("k", "subject", "+16045550123")).toBe("1ihojVPrUdnnKjcWYHLdXSOA9R74cFt334hjDP8n7Z0");
+    expect(keyedHash("k", "rl:send:subject", "+16045550123")).toBe("27kOaY_oP6z59ghkOkXeZmeoXQhCJ9r2WVqRPAHQYn8");
   });
   it("makes unique salts and ids", () => {
     expect(generateSalt()).not.toBe(generateSalt());
@@ -88,5 +104,9 @@ describe("constantTimeEqual", () => {
     expect(constantTimeEqual("abc", "abd")).toBe(false);
     expect(constantTimeEqual("abc", "abcd")).toBe(false);
     expect(constantTimeEqual("", "")).toBe(true);
+    expect(constantTimeEqual("é", "e")).toBe(false);
+    expect(
+      constantTimeEqual("JdmP6Hkg7pTC1P2h7beuK5P-djofUELttDyhpxoMkB0", "JdmP6Hkg7pTC1P2h7beuK5P-djofUELttDyhpxoMkB0"),
+    ).toBe(true);
   });
 });

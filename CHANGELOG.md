@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The project follows semantic versioning.
 
+## Unreleased
+
+### Changed
+
+- Phone parsing, code normalization, HMAC hashing, and the in-memory challenge store do less repeated work on the verification hot path. Hash outputs, constant-time comparison, and store behavior stay the same.
+
 ## 0.1.1 - 2026-12-09
 
 ### Fixed

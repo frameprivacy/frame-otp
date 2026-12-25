@@ -20,11 +20,11 @@ const refKey = (s: SubjectRef): string => `${s.scope ?? ""}\u0000${s.subjectKey}
  */
 export class MemoryChallengeStore implements ChallengeStore {
   private readonly byId = new Map<string, ChallengeRecord>();
-  private readonly bySubject = new Map<string, string[]>();
+  private readonly latestBySubject = new Map<string, string>();
+  private readonly pendingBySubject = new Map<string, string>();
 
   getLatest(subject: SubjectRef): Promise<ChallengeRecord | null> {
-    const ids = this.bySubject.get(refKey(subject));
-    const id = ids?.[ids.length - 1];
+    const id = this.latestBySubject.get(refKey(subject));
     return Promise.resolve((id ? this.byId.get(id) : undefined) ?? null);
   }
 
@@ -34,13 +34,14 @@ export class MemoryChallengeStore implements ChallengeStore {
 
   replacePending(subject: SubjectRef, record: ChallengeRecord): Promise<void> {
     const key = refKey(subject);
-    const ids = this.bySubject.get(key) ?? [];
-    for (const id of ids) {
-      const old = this.byId.get(id);
-      if (old?.status === "pending") this.byId.set(id, { ...old, status: "cancelled", updatedAt: record.createdAt });
+    const pendingId = this.pendingBySubject.get(key);
+    if (pendingId !== undefined) {
+      const old = this.byId.get(pendingId);
+      if (old?.status === "pending")
+        this.byId.set(pendingId, { ...old, status: "cancelled", updatedAt: record.createdAt });
     }
-    ids.push(record.id);
-    this.bySubject.set(key, ids);
+    this.latestBySubject.set(key, record.id);
+    this.pendingBySubject.set(key, record.id);
     this.byId.set(record.id, record);
     return Promise.resolve();
   }
@@ -58,6 +59,10 @@ export class MemoryChallengeStore implements ChallengeStore {
     const rec = this.byId.get(id);
     if (rec?.status !== from) return Promise.resolve(false);
     this.byId.set(id, { ...rec, status: to, updatedAt: now });
+    if (from === "pending") {
+      const key = refKey({ scope: rec.scope, subjectKey: rec.subjectKey });
+      if (this.pendingBySubject.get(key) === id) this.pendingBySubject.delete(key);
+    }
     return Promise.resolve(true);
   }
 
