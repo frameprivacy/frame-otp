@@ -32,3 +32,19 @@ export const NON_GEOGRAPHIC_AREA_CODES: ReadonlySet<string> = new Set(
     "566 569 577 578 588 589 600 622 633 644 655 677 688 700 710 950 988"
   ).split(" "),
 );
+
+/** Region codes stored in {@link AREA_REGION}: 0 US, 1 CA, 2 US territory, 3 other NANP. */
+export const AREA_REGION = new Uint8Array(1000);
+/** Block reasons stored in {@link AREA_BLOCK}: 0 none, 1 premium, 2 toll-free, 3 non-geographic. */
+export const AREA_BLOCK = new Uint8Array(1000);
+
+function fill(set: ReadonlySet<string>, table: Uint8Array, value: number): void {
+  for (const code of set) table[Number(code)] = value;
+}
+
+fill(CANADA_AREA_CODES, AREA_REGION, 1);
+fill(US_TERRITORY_AREA_CODES, AREA_REGION, 2);
+fill(OTHER_NANP_AREA_CODES, AREA_REGION, 3);
+fill(PREMIUM_AREA_CODES, AREA_BLOCK, 1);
+fill(TOLL_FREE_AREA_CODES, AREA_BLOCK, 2);
+fill(NON_GEOGRAPHIC_AREA_CODES, AREA_BLOCK, 3);

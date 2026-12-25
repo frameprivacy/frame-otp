@@ -32,6 +32,15 @@ describe("MemoryChallengeStore (the store contract)", () => {
     expect((await s.getLatest(ref))?.id).toBe("b");
   });
 
+  it("keeps getLatest on the newest record after many replacements", async () => {
+    const s = new MemoryChallengeStore();
+    for (let i = 0; i < 50; i++) await s.replacePending(ref, rec(`id-${String(i)}`, { createdAt: i }));
+    expect((await s.getLatest(ref))?.id).toBe("id-49");
+    expect(s.all()).toHaveLength(50);
+    expect(s.all().filter((r) => r.status === "pending")).toHaveLength(1);
+    expect(s.all().filter((r) => r.status === "cancelled")).toHaveLength(49);
+  });
+
   it("does not touch finished challenges or other subjects", async () => {
     const s = new MemoryChallengeStore();
     await s.replacePending(ref, rec("a"));

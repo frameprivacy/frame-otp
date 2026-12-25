@@ -20,6 +20,9 @@ describe("parsePhone", () => {
     ["+1-604-555-0123", "+16045550123"],
     ["  6045550123  ", "+16045550123"],
     ["+1\u00a0780\u2011555 0199".replace("\u2011", "-"), "+17805550199"],
+    ["+1\u00a0604\u2011555\u20130123", "+16045550123"],
+    ["(604)\u2014555.0123", "+16045550123"],
+    ["\u2003604\u2028555\u30000123", "+16045550123"],
   ])("reads %s as %s", (input, e164) => {
     expect(parsePhone(input).e164).toBe(e164);
   });
@@ -74,6 +77,7 @@ describe("parsePhone", () => {
     expect(reason("")).toBe("empty");
     expect(reason("   ")).toBe("empty");
     expect(reason("call me")).toBe("format");
+    expect(reason("6045550123☎")).toBe("format");
     expect(reason("604-555-0123 x12")).toBe("format");
     expect(reason("+1 604 555 0123 +1")).toBe("format");
     expect(reason("6+04 555 0123")).toBe("format");
@@ -83,6 +87,9 @@ describe("parsePhone", () => {
     expect(reason("+123")).toBe("length");
     expect(reason("+0 604 555 0123")).toBe("length");
     expect(reason("+1234567890123456")).toBe("length");
+    expect(reason("+")).toBe("format");
+    expect(reason("00")).toBe("format");
+    expect(reason("+0")).toBe("length");
   });
 
   it("rejects phone options that cannot work", () => {
@@ -104,6 +111,7 @@ describe("maskPhone", () => {
   });
   it("hides short junk entirely", () => {
     expect(maskPhone("+123")).toBe("•••");
+    expect(maskPhone("+44123456789012345678901")).toBe("+441••••••••••••••••••01");
   });
   it("never reveals the middle of a number", () => {
     expect(maskPhone("+16045550123")).not.toContain("5550");

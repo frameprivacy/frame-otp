@@ -1,11 +1,4 @@
-import {
-  CANADA_AREA_CODES,
-  NON_GEOGRAPHIC_AREA_CODES,
-  OTHER_NANP_AREA_CODES,
-  PREMIUM_AREA_CODES,
-  TOLL_FREE_AREA_CODES,
-  US_TERRITORY_AREA_CODES,
-} from "./area-codes.js";
+import { AREA_BLOCK, AREA_REGION } from "./area-codes.js";
 import { ConfigurationError, InvalidPhoneError } from "./errors.js";
 
 /** Where a +1 number belongs. `null` for numbers outside the +1 plan. */
@@ -36,25 +29,107 @@ export interface PhoneOptions {
   };
 }
 
-const E164 = /^\+[1-9]\d{6,14}$/;
-const FORMATTING = /[\s().\-\u00a0\u2010-\u2015]/g;
+const DEFAULT_PHONE_OPTIONS: PhoneOptions = Object.freeze({});
+const REGION_NAME: readonly NanpRegion[] = ["US", "CA", "US_TERRITORY", "OTHER_NANP"];
+const DEFAULT_NANP_MASK = 0b0011; // US | CA
+
+const BULLETS = "••••••••••••••••";
+
+function isDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+/** 0 invalid, 1 digit, 2 plus, 3 formatting. Same alphabet as the original phone regexes. */
+const PHONE_CHAR_ASCII = new Uint8Array(128);
+for (let code = 48; code <= 57; code++) PHONE_CHAR_ASCII[code] = 1;
+PHONE_CHAR_ASCII[43] = 2;
+for (const code of [0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x28, 0x29, 0x2d, 0x2e]) PHONE_CHAR_ASCII[code] = 3;
+
+function phoneCharKind(code: number): number {
+  if (code < 128) return PHONE_CHAR_ASCII[code] ?? 0;
+  if (code === 0xa0 || (code >= 0x2010 && code <= 0x2015)) return 3;
+  if (code === 0x1680 || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f) return 3;
+  if (code === 0x3000 || code === 0xfeff || (code >= 0x2000 && code <= 0x200a)) return 3;
+  return 0;
+}
+
+function isCallingCode(value: string): boolean {
+  const len = value.length;
+  if (len < 1 || len > 3) return false;
+  const first = value.charCodeAt(0);
+  if (first < 49 || first > 57) return false;
+  for (let i = 1; i < len; i++) if (!isDigit(value.charCodeAt(i))) return false;
+  return true;
+}
+
+function isAllowPrefix(value: string): boolean {
+  const len = value.length;
+  if (len < 2 || len > 16) return false;
+  if (value.charCodeAt(0) !== 43) return false;
+  const first = value.charCodeAt(1);
+  if (first < 49 || first > 57) return false;
+  for (let i = 2; i < len; i++) if (!isDigit(value.charCodeAt(i))) return false;
+  return true;
+}
 
 /** Rejects phone options that cannot work. Called from {@link parsePhone} and from `createOtp`. */
 export function assertPhoneOptions(options: PhoneOptions = {}): void {
   const callingCode = options.defaultCallingCode ?? "1";
-  if (!/^[1-9]\d{0,2}$/.test(callingCode))
+  if (!isCallingCode(callingCode))
     throw new ConfigurationError("defaultCallingCode must be one to three digits and must not start with 0");
   for (const prefix of options.allow?.prefixes ?? []) {
-    if (!/^\+[1-9]\d{0,14}$/.test(prefix))
+    if (!isAllowPrefix(prefix))
       throw new ConfigurationError("an allow prefix must be + followed by a calling code, for example +44");
   }
 }
 
-function nanpRegionOf(areaCode: string): NanpRegion {
-  if (CANADA_AREA_CODES.has(areaCode)) return "CA";
-  if (US_TERRITORY_AREA_CODES.has(areaCode)) return "US_TERRITORY";
-  if (OTHER_NANP_AREA_CODES.has(areaCode)) return "OTHER_NANP";
-  return "US";
+function nanpMask(nanp: readonly NanpRegion[] | undefined): number {
+  if (nanp === undefined) return DEFAULT_NANP_MASK;
+  let mask = 0;
+  for (const region of nanp) {
+    if (region === "US") mask |= 1;
+    else if (region === "CA") mask |= 2;
+    else if (region === "US_TERRITORY") mask |= 4;
+    else mask |= 8;
+  }
+  return mask;
+}
+
+function stripPhone(raw: string): string {
+  let out = "";
+  let changed = false;
+  for (let i = 0; i < raw.length; i++) {
+    const kind = phoneCharKind(raw.charCodeAt(i));
+    if (kind === 3) {
+      changed = true;
+      continue;
+    }
+    if (kind !== 1 && kind !== 2) throw new InvalidPhoneError("format");
+    out += raw.charAt(i);
+  }
+  return changed ? out : raw;
+}
+
+function isE164Digits(e164: string): boolean {
+  const len = e164.length;
+  if (len < 8 || len > 16) return false;
+  if (e164.charCodeAt(0) !== 43) return false;
+  const first = e164.charCodeAt(1);
+  if (first < 49 || first > 57) return false;
+  for (let i = 2; i < len; i++) if (!isDigit(e164.charCodeAt(i))) return false;
+  return true;
+}
+
+function isPlusDigits(e164: string): boolean {
+  if (e164.length < 2 || e164.charCodeAt(0) !== 43) return false;
+  for (let i = 1; i < e164.length; i++) if (!isDigit(e164.charCodeAt(i))) return false;
+  return true;
+}
+
+function dropLeadingZeros(digits: string): string {
+  let i = 0;
+  while (i < digits.length && digits.charCodeAt(i) === 48) i++;
+  return i === 0 ? digits : digits.slice(i);
 }
 
 /**
@@ -65,12 +140,11 @@ function nanpRegionOf(areaCode: string): NanpRegion {
  *
  * @throws {InvalidPhoneError}
  */
-export function parsePhone(input: string, options: PhoneOptions = {}): PhoneNumber {
-  assertPhoneOptions(options);
+export function parsePhone(input: string, options: PhoneOptions = DEFAULT_PHONE_OPTIONS): PhoneNumber {
+  if (options !== DEFAULT_PHONE_OPTIONS) assertPhoneOptions(options);
   const raw = input.trim();
   if (raw === "") throw new InvalidPhoneError("empty");
-  if (/[^\d+\s().\-\u00a0\u2010-\u2015]/.test(raw)) throw new InvalidPhoneError("format");
-  let s = raw.replace(FORMATTING, "");
+  let s = stripPhone(raw);
   if (s.startsWith("00")) s = `+${s.slice(2)}`;
   if (s.includes("+") && (!s.startsWith("+") || s.slice(1).includes("+"))) throw new InvalidPhoneError("format");
 
@@ -83,20 +157,30 @@ export function parsePhone(input: string, options: PhoneOptions = {}): PhoneNumb
     else if (s.length === 11 && s.startsWith("1")) e164 = `+${s}`;
     else throw new InvalidPhoneError("length");
   } else {
-    e164 = `+${callingCode}${s.replace(/^0+/, "")}`;
+    e164 = `+${callingCode}${dropLeadingZeros(s)}`;
   }
-  if (!E164.test(e164)) throw new InvalidPhoneError(/^\+\d+$/.test(e164) ? "length" : "format");
+  if (!isE164Digits(e164)) throw new InvalidPhoneError(isPlusDigits(e164) ? "length" : "format");
 
   if (e164.startsWith("+1")) {
     const national = e164.slice(2);
-    if (!/^[2-9]\d{2}[2-9]\d{6}$/.test(national) || /^.11/.test(national) || /^...[2-9]11/.test(national))
-      throw new InvalidPhoneError(national.length === 10 ? "invalid_number" : "length");
-    const area = national.slice(0, 3);
-    if (PREMIUM_AREA_CODES.has(area)) throw new InvalidPhoneError("premium_rate");
-    if (TOLL_FREE_AREA_CODES.has(area)) throw new InvalidPhoneError("toll_free");
-    if (NON_GEOGRAPHIC_AREA_CODES.has(area)) throw new InvalidPhoneError("invalid_number");
-    const region = nanpRegionOf(area);
-    if (!(options.allow?.nanp ?? ["US", "CA"]).includes(region)) throw new InvalidPhoneError("region_not_allowed");
+    if (national.length !== 10) throw new InvalidPhoneError("length");
+    const a0 = national.charCodeAt(0);
+    const a1 = national.charCodeAt(1);
+    const a2 = national.charCodeAt(2);
+    const x0 = national.charCodeAt(3);
+    const x1 = national.charCodeAt(4);
+    const x2 = national.charCodeAt(5);
+    if (a0 < 50 || a0 > 57 || x0 < 50 || x0 > 57) throw new InvalidPhoneError("invalid_number");
+    if (a1 === 49 && a2 === 49) throw new InvalidPhoneError("invalid_number");
+    if (x1 === 49 && x2 === 49) throw new InvalidPhoneError("invalid_number");
+    const area = (a0 - 48) * 100 + (a1 - 48) * 10 + (a2 - 48);
+    const blocked = AREA_BLOCK[area];
+    if (blocked === 1) throw new InvalidPhoneError("premium_rate");
+    if (blocked === 2) throw new InvalidPhoneError("toll_free");
+    if (blocked === 3) throw new InvalidPhoneError("invalid_number");
+    const regionIndex = AREA_REGION[area] ?? 0;
+    const region = REGION_NAME[regionIndex] ?? "US";
+    if ((nanpMask(options.allow?.nanp) & (1 << regionIndex)) === 0) throw new InvalidPhoneError("region_not_allowed");
     return { e164, nanpRegion: region };
   }
   const prefixes = options.allow?.prefixes ?? [];
@@ -105,7 +189,7 @@ export function parsePhone(input: string, options: PhoneOptions = {}): PhoneNumb
 }
 
 /** Like {@link parsePhone} but returns `null` instead of throwing. */
-export function tryParsePhone(input: string, options: PhoneOptions = {}): PhoneNumber | null {
+export function tryParsePhone(input: string, options: PhoneOptions = DEFAULT_PHONE_OPTIONS): PhoneNumber | null {
   try {
     return parsePhone(input, options);
   } catch (e) {
@@ -114,10 +198,17 @@ export function tryParsePhone(input: string, options: PhoneOptions = {}): PhoneN
   }
 }
 
+function digitCount(value: string): number {
+  let n = 0;
+  for (let i = 0; i < value.length; i++) if (isDigit(value.charCodeAt(i))) n++;
+  return n;
+}
+
 /** `+1604•••••23`: enough to recognize your own number, safe to log. */
 export function maskPhone(e164: string): string {
-  const digits = e164.replace(/\D/g, "");
-  if (digits.length < 7) return "•••";
+  if (digitCount(e164) < 7) return "•••";
   const head = e164.startsWith("+1") ? 5 : 4;
-  return `${e164.slice(0, head)}${"•".repeat(Math.max(3, e164.length - head - 2))}${e164.slice(-2)}`;
+  const hidden = Math.max(3, e164.length - head - 2);
+  const dots = hidden <= BULLETS.length ? BULLETS.slice(0, hidden) : "•".repeat(hidden);
+  return `${e164.slice(0, head)}${dots}${e164.slice(-2)}`;
 }
