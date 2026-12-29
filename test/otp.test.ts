@@ -18,10 +18,10 @@ import {
   type OtpConfig,
   type Sender,
 } from "../src/index.js";
-import { PHONE, PHONE_TYPED, setup, wrongCode } from "./helpers.js";
+import { delegateStore, PHONE, PHONE_TYPED, setup, wrongCode } from "./helpers.js";
 
 function viewStore(inner: MemoryChallengeStore, view: (record: ChallengeRecord) => ChallengeRecord): ChallengeStore {
-  return {
+  return delegateStore(inner, {
     getLatest: async (subject) => {
       const record = await inner.getLatest(subject);
       return record ? view(record) : null;
@@ -30,10 +30,7 @@ function viewStore(inner: MemoryChallengeStore, view: (record: ChallengeRecord) 
       const record = await inner.getById(id);
       return record ? view(record) : null;
     },
-    replacePending: (subject, record) => inner.replacePending(subject, record),
-    incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
-    transition: (id, from, to, now) => inner.transition(id, from, to, now),
-  };
+  });
 }
 
 describe("startVerification", () => {
@@ -101,7 +98,7 @@ describe("resend", () => {
     advance(10_000);
     const err = await otp.startVerification({ to: PHONE }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ResendCooldownError);
-    expect((err as ResendCooldownError).retryAfterMs).toBe(20_000);
+    expect(err).toMatchObject({ retryAfterMs: 20_000 });
     advance(20_000);
     const second = await otp.startVerification({ to: PHONE });
     expect(store.all().filter((r) => r.status === "pending")).toHaveLength(1);
@@ -325,11 +322,7 @@ describe("markVerified", () => {
 
   it("reports no active challenge when verification won the race with expiry", async () => {
     const inner = new MemoryChallengeStore();
-    const store: ChallengeStore = {
-      getLatest: (s) => inner.getLatest(s),
-      getById: (id) => inner.getById(id),
-      replacePending: (s, r) => inner.replacePending(s, r),
-      incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
+    const store = delegateStore(inner, {
       transition: async (id, from, to, now) => {
         if (from === "approved" && to === "expired") {
           await inner.transition(id, "approved", "verified", now);
@@ -337,7 +330,7 @@ describe("markVerified", () => {
         }
         return inner.transition(id, from, to, now);
       },
-    };
+    });
     const { otp, code, advance } = setup({ store });
     await otp.startVerification({ to: PHONE });
     const r = await otp.checkCode({ to: PHONE, code: code() });
@@ -349,14 +342,10 @@ describe("markVerified", () => {
 
   it("still reports expiry when the approval window passed and the row was not verified", async () => {
     const inner = new MemoryChallengeStore();
-    const store: ChallengeStore = {
-      getLatest: (s) => inner.getLatest(s),
-      getById: (id) => inner.getById(id),
-      replacePending: (s, r) => inner.replacePending(s, r),
-      incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
+    const store = delegateStore(inner, {
       transition: (id, from, to, now) =>
         from === "approved" && to === "expired" ? Promise.resolve(false) : inner.transition(id, from, to, now),
-    };
+    });
     const { otp, code, advance } = setup({ store });
     await otp.startVerification({ to: PHONE });
     const r = await otp.checkCode({ to: PHONE, code: code() });
@@ -400,7 +389,7 @@ describe("verifyCode", () => {
     const bad = wrongCode(code());
     const wrong = await otp.verifyCode({ to: PHONE, code: bad }).catch((e: unknown) => e);
     expect(wrong).toBeInstanceOf(InvalidCodeError);
-    expect((wrong as InvalidCodeError).attemptsRemaining).toBe(1);
+    expect(wrong).toMatchObject({ attemptsRemaining: 1 });
     await expect(otp.verifyCode({ to: PHONE, code: bad })).rejects.toBeInstanceOf(TooManyAttemptsError);
     advance(31_000);
     await otp.startVerification({ to: PHONE });
@@ -413,8 +402,7 @@ describe("verifyCode", () => {
     const e = await otp.verifyCode({ to: PHONE, code: "123456" }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(OtpError);
     expect(e).toBeInstanceOf(Error);
-    expect((e as OtpError).code).toBe("no_active_challenge");
-    expect((e as OtpError).name).toBe("NoActiveChallengeError");
+    expect(e).toMatchObject({ code: "no_active_challenge", name: "NoActiveChallengeError" });
   });
 });
 
@@ -427,7 +415,8 @@ describe("rate limits", () => {
     const err = await otp.startVerification({ to: PHONE, scope: "user-9" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RateLimitedError);
     expect(err).toMatchObject({ scope: "send_subject", code: "rate_limited" });
-    expect((err as RateLimitedError).retryAfterMs).toBeGreaterThan(0);
+    if (!(err instanceof RateLimitedError)) throw new Error("expected RateLimitedError");
+    expect(err.retryAfterMs).toBeGreaterThan(0);
   });
 
   it("limits sends per address across numbers", async () => {
@@ -535,28 +524,26 @@ describe("sender failures", () => {
 
   it("still reports the send failure when the store cannot record it", async () => {
     const inner = new MemoryChallengeStore();
-    const store: ChallengeStore = {
-      getLatest: (s) => inner.getLatest(s),
-      getById: (id) => inner.getById(id),
-      replacePending: (s, r) => inner.replacePending(s, r),
-      incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
+    const store = delegateStore(inner, {
       transition: () => Promise.reject(new Error("db down")),
-    };
+    });
     const { otp } = setup({
       store,
       sender: failing(new SendFailedError({ provider: "boom", retryable: true })),
     });
     const err = await otp.startVerification({ to: PHONE }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SendFailedError);
-    expect((err as Error).message).not.toContain("db down");
+    if (!(err instanceof Error)) throw new Error("expected Error");
+    expect(err.message).not.toContain("db down");
     expect(inner.all()[0]?.status).toBe("pending");
   });
 
   it("wraps unexpected sender errors as non-retryable and keeps the cause", async () => {
     const cause = new Error("socket hang up");
     const { otp } = setup({ sender: failing(cause) });
-    const err = (await otp.startVerification({ to: PHONE }).catch((e: unknown) => e)) as SendFailedError;
+    const err = await otp.startVerification({ to: PHONE }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SendFailedError);
+    if (!(err instanceof SendFailedError)) throw new Error("expected SendFailedError");
     expect(err.retryable).toBe(false);
     expect(err.cause).toBe(cause);
     expect(err.message).not.toContain("hang up");

@@ -3,6 +3,7 @@ import {
   MemoryChallengeStore,
   MemoryRateLimiter,
   MemorySender,
+  type ChallengeStore,
   type OtpEvent,
   type OtpOptions,
 } from "../src/index.js";
@@ -37,3 +38,15 @@ export function setup(options: Partial<OtpOptions> = {}) {
 }
 
 export const wrongCode = (right: string) => (right === "000000" ? "111111" : "000000");
+
+/** Forwards every store call to `inner`, with optional overrides for the methods under test. */
+export function delegateStore(inner: ChallengeStore, overrides: Partial<ChallengeStore> = {}): ChallengeStore {
+  return {
+    getLatest: (subject) => inner.getLatest(subject),
+    getById: (id) => inner.getById(id),
+    replacePending: (subject, record) => inner.replacePending(subject, record),
+    incrementAttempts: (id, now) => inner.incrementAttempts(id, now),
+    transition: (id, from, to, now) => inner.transition(id, from, to, now),
+    ...overrides,
+  };
+}

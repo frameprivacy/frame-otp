@@ -102,7 +102,7 @@ export class ResendCooldownError extends OtpError {
   }
 }
 
-/** The sender could not deliver the message. The challenge is cancelled, so the user can simply ask again. */
+/** The sender could not deliver the message. The challenge is marked `send_failed`, so the user can ask again. */
 export class SendFailedError extends OtpError {
   /** True when trying again later may succeed (throttling, outage). False for rejected numbers or bad credentials. */
   readonly retryable: boolean;
