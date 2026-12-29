@@ -35,7 +35,7 @@ export const generateId = (): string => randomUUID();
 const CODE_SEPARATOR_ASCII = new Uint8Array(128);
 for (const code of [0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x2d]) CODE_SEPARATOR_ASCII[code] = 1;
 
-/** Same separators as `[\s\-\u00ad\u2010-\u2015\u2212]`. */
+/** Whitespace, ASCII hyphen, soft hyphen, unicode dashes, and the unicode minus sign. */
 function isCodeSeparator(code: number): boolean {
   if (code < 128) return CODE_SEPARATOR_ASCII[code] === 1;
   if (code === 0xa0 || code === 0xad || code === 0x2212) return true;

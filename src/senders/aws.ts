@@ -49,22 +49,21 @@ const RETRYABLE = new Set([
   "TimeoutError",
 ]);
 
-interface AwsErrorShape {
-  name?: unknown;
-  $retryable?: unknown;
-  $metadata?: { httpStatusCode?: number };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 function describe(cause: unknown): { retryable: boolean; code: string | undefined } {
-  const e = (typeof cause === "object" && cause !== null ? cause : {}) as AwsErrorShape;
+  const e = isRecord(cause) ? cause : {};
   const name = typeof e.name === "string" ? e.name : undefined;
-  const status = e.$metadata?.httpStatusCode;
+  const metadata = isRecord(e.$metadata) ? e.$metadata : undefined;
+  const status = metadata?.httpStatusCode;
   const retryable =
     (name !== undefined && RETRYABLE.has(name)) ||
     e.$retryable !== undefined ||
     status === 408 ||
     status === 429 ||
-    (status !== undefined && status >= 500);
+    (status !== undefined && Number(status) >= 500);
   return { retryable, code: name };
 }
 

@@ -75,24 +75,26 @@ describe("createAwsSmsSender", () => {
   ])("maps %s %j to retryable=%s", async (name, extra, retryable) => {
     const { client } = fakeClient(() => Promise.reject(awsError(name, extra)));
     const s = createAwsSmsSender({ originationIdentity: "phone-abc", client });
-    const err = (await s
-      .send({ to: "+16045550123", body: "secret 123456" })
-      .catch((e: unknown) => e)) as SendFailedError;
+    const err = await s.send({ to: "+16045550123", body: "secret 123456" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SendFailedError);
+    if (!(err instanceof SendFailedError)) throw new Error("expected SendFailedError");
     expect(err.retryable).toBe(retryable);
     expect(err.providerCode).toBe(name);
     expect(err.provider).toBe("aws-sms");
     // The AWS message can echo request fields; ours must not.
     expect(err.message).not.toContain("5550123");
     expect(err.message).not.toContain("123456");
-    expect((err.cause as Error).message).toContain(name);
+    expect(err.cause).toBeInstanceOf(Error);
+    if (!(err.cause instanceof Error)) throw new Error("expected Error cause");
+    expect(err.cause.message).toContain(name);
   });
 
   it("copes with non-error rejections", async () => {
     // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
     const { client } = fakeClient(() => Promise.reject(undefined));
     const s = createAwsSmsSender({ originationIdentity: "phone-abc", client });
-    const err = (await s.send({ to: "+16045550123", body: "x" }).catch((e: unknown) => e)) as SendFailedError;
+    const err = await s.send({ to: "+16045550123", body: "x" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SendFailedError);
     expect(err).toMatchObject({ retryable: false, providerCode: undefined });
   });
 

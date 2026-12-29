@@ -68,7 +68,7 @@ export interface OtpOptions {
   rateLimiter?: RateLimiter;
   /**
    * Server-side key mixed into every hash. Keep it out of the database, so that a leaked table of six-digit codes cannot
-   * be brute-forced offline. Strongly recommended in production.
+   * be brute-forced offline. Required, and at least 32 characters, when `NODE_ENV` is `production`.
    */
   secret?: string;
   config?: OtpConfig;

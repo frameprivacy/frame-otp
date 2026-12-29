@@ -39,7 +39,7 @@ function isDigit(code: number): boolean {
   return code >= 48 && code <= 57;
 }
 
-/** 0 invalid, 1 digit, 2 plus, 3 formatting. Same alphabet as the original phone regexes. */
+/** 0 invalid, 1 digit, 2 plus, 3 formatting (spaces, dots, dashes, parentheses). */
 const PHONE_CHAR_ASCII = new Uint8Array(128);
 for (let code = 48; code <= 57; code++) PHONE_CHAR_ASCII[code] = 1;
 PHONE_CHAR_ASCII[43] = 2;
