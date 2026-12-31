@@ -341,6 +341,10 @@ npm run lint && npm run typecheck && npm run build && npm run coverage
 CI runs the same on Node 22 and 24. Pushing a `v*` tag builds the package and attaches the tarball to a GitHub release.
 That workflow does not publish to a registry. Publish to the private registry when you mean to.
 
+## Security
+
+Report a vulnerability privately as described in [SECURITY.md](SECURITY.md).
+
 ## License
 
 [MIT](LICENSE)
